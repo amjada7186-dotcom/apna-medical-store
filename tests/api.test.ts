@@ -1,0 +1,341 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import AdmZip from "adm-zip";
+import ExcelJS from "exceljs";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+const BASE = "http://localhost:3100";
+let server: ChildProcess;
+let log = "";
+
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpvqwAAAABJRU5ErkJggg==", "base64");
+
+function client() {
+  let token = "";
+  const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+    const form = body instanceof FormData;
+    const res = await fetch(`${BASE}/api${path}`, {
+      method, body: form ? body : body === undefined ? undefined : JSON.stringify(body),
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body && !form ? { "content-type": "application/json" } : {}), ...headers },
+    });
+    const type = res.headers.get("content-type") ?? "";
+    const data: any = type.includes("json") ? await res.json() : Buffer.from(await res.arrayBuffer());
+    if (data?.token) token = data.token;
+    return { status: res.status, data, type, headers: res.headers };
+  };
+  const ok = async (method: string, path: string, body?: unknown) => {
+    const r = await call(method, path, body);
+    if (r.status !== 200) throw new Error(`${method} ${path} -> ${r.status} ${JSON.stringify(r.data)}`);
+    return r.data;
+  };
+  return { call, ok };
+}
+type Client = ReturnType<typeof client>;
+const upload = (field: string, name: string, data: Buffer | string, extra: Record<string, string> = {}) => {
+  const f = new FormData();
+  f.append(field, new Blob([new Uint8Array(Buffer.from(data))]), name);
+  for (const [k, v] of Object.entries(extra)) f.append(k, v);
+  return f;
+};
+async function customer(phone: string): Promise<Client> {
+  const c = client();
+  const { devCode } = await c.ok("POST", "/auth/otp/send", { phone });
+  await c.ok("POST", "/auth/otp/verify", { phone, code: devCode });
+  return c;
+}
+const addAddress = async (c: Client) => (await c.ok("POST", "/addresses", { name: "Test", phone: "9876543210", line1: "1 Road", city: "Bahraich", state: "UP", pincode: "271801" })).id as number;
+let n = 0;
+const order = (c: Client, addressId: number, extra: object = {}) => c.call("POST", "/orders", { addressId, paymentMethod: "COD", idempotencyKey: `key-${Date.now()}-${n++}`, ...extra });
+
+const admin = client();
+let alice: Client, bob: Client, aliceAddress: number, bobAddress: number, branchId: number;
+let syrup: any, rxDrug: any;
+
+const stock = async (id: number) => (await admin.ok("GET", `/products/${id}`)).stock as number;
+const makeProduct = async (sku: string, extra: object = {}, qty = 0) => {
+  const p = await admin.ok("POST", "/admin/products", { sku, name: `Test ${sku}`, mrp: 12000, price: 10000, ...extra });
+  if (qty) await admin.ok("POST", "/admin/batches", { productId: p.id, branchId, batchNo: "B1", expiry: "2031-01-31", quantity: qty });
+  return p;
+};
+
+beforeAll(async () => {
+  server = spawn("bash", ["scripts/test-server.sh"], { detached: true, stdio: "pipe" });
+  server.stdout!.on("data", (d) => (log += d));
+  server.stderr!.on("data", (d) => (log += d));
+  for (let i = 0; i < 120; i++) {
+    if (server.exitCode !== null) throw new Error(log);
+    if (await fetch(`${BASE}/api/store`).then((r) => r.ok, () => false)) break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  await admin.ok("POST", "/auth/admin/login", { email: "owner@test.local", password: "test-password-123" });
+  branchId = (await admin.ok("GET", "/admin/branches")).rows[0].id;
+  alice = await customer("9000000001");
+  bob = await customer("9000000002");
+  aliceAddress = await addAddress(alice);
+  bobAddress = await addAddress(bob);
+  syrup = await makeProduct("SYR-1", { name: "Cough Syrup", gstRate: 12 }, 20);
+  rxDrug = await makeProduct("RX-1", { requiresRx: true }, 5);
+});
+afterAll(() => { if (server?.pid) process.kill(-server.pid); });
+
+describe("authentication and permissions", () => {
+  it("rejects wrong passwords and wrong OTPs, and locks OTP after 5 tries", async () => {
+    expect((await client().call("POST", "/auth/admin/login", { email: "owner@test.local", password: "nope" })).status).toBe(401);
+    const c = client();
+    const { devCode } = await c.ok("POST", "/auth/otp/send", { phone: "9000000009" });
+    const wrong = devCode === "111111" ? "222222" : "111111";
+    for (let i = 0; i < 5; i++) expect((await c.call("POST", "/auth/otp/verify", { phone: "9000000009", code: wrong })).status).toBe(400);
+    expect((await c.call("POST", "/auth/otp/verify", { phone: "9000000009", code: devCode })).status).toBe(400);
+  });
+  it("keeps guests and customers out of every admin endpoint", async () => {
+    for (const path of ["dashboard", "products", "orders", "customers", "staff", "logs", "reports/sales", "export/products", "prescriptions"]) {
+      expect((await client().call("GET", `/admin/${path}`)).status).toBe(401);
+      expect((await alice.call("GET", `/admin/${path}`)).status).toBe(403);
+    }
+    expect((await alice.call("POST", "/admin/products", {})).status).toBe(403);
+    expect((await alice.call("PUT", "/admin/payment-settings", {})).status).toBe(403);
+  });
+  it("limits staff to their role and ends sessions when access is removed", async () => {
+    const s = await admin.ok("POST", "/admin/staff", { name: "Counter", email: "counter@test.local", role: "STAFF", password: "counter-password" });
+    const staff = client();
+    await staff.ok("POST", "/auth/admin/login", { email: "counter@test.local", password: "counter-password" });
+    expect((await staff.call("GET", "/admin/orders")).status).toBe(200);
+    for (const path of ["staff", "products", "reports/sales", "logs", "prescriptions"]) expect((await staff.call("GET", `/admin/${path}`)).status).toBe(403);
+    await admin.ok("PUT", `/admin/staff/${s.id}`, { name: "Counter", email: "counter@test.local", role: "STAFF", active: false });
+    expect((await staff.call("GET", "/admin/orders")).status).toBe(401);
+  });
+  it("blocks cross-site writes made with the session cookie", async () => {
+    const login = await fetch(`${BASE}/api/auth/admin/login`, { method: "POST", body: JSON.stringify({ email: "owner@test.local", password: "test-password-123" }) });
+    const cookie = login.headers.get("set-cookie")!.split(";")[0];
+    expect(login.headers.get("set-cookie")).toContain("HttpOnly");
+    const res = await fetch(`${BASE}/api/admin/categories`, { method: "POST", headers: { cookie, origin: "https://evil.example" }, body: JSON.stringify({ name: "x" }) });
+    expect(res.status).toBe(403);
+  });
+  it("logs out", async () => {
+    const c = await customer("9000000003");
+    await c.ok("POST", "/auth/logout");
+    expect((await c.call("GET", "/cart")).status).toBe(401);
+  });
+});
+
+describe("catalogue, images and import/export", () => {
+  it("creates, edits, searches, filters and deletes; validates input", async () => {
+    const cat = await admin.ok("POST", "/admin/categories", { name: "Pain Relief" });
+    await admin.ok("PUT", `/admin/categories/${cat.id}`, { name: "Pain Care" });
+    const p = await makeProduct("PAIN-1", { categoryId: cat.id, composition: "Paracetamol" });
+    expect((await admin.call("POST", "/admin/products", { sku: "BAD", name: "Bad", mrp: 100, price: 200 })).status).toBe(400);
+    expect((await admin.call("POST", "/admin/products", { sku: "PAIN-1", name: "Dup", mrp: 100, price: 100 })).status).toBe(409);
+    expect((await admin.ok("GET", `/products?q=paracetamol&category=${cat.id}`)).total).toBe(1);
+    expect((await admin.ok("GET", `/products?q=paracetamol&inStock=yes`)).total).toBe(0);
+    expect((await admin.call("DELETE", `/admin/categories/${cat.id}`)).status).toBe(409);
+    await admin.ok("PUT", `/admin/products/${p.id}`, { sku: "PAIN-1", name: "Renamed", mrp: 12000, price: 11000 });
+    expect((await admin.ok("GET", `/products/${p.id}`)).categoryId).toBeNull();
+    await admin.ok("DELETE", `/admin/products/${p.id}`);
+    await admin.ok("DELETE", `/admin/categories/${cat.id}`);
+    expect((await admin.call("GET", `/products/${p.id}`)).status).toBe(404);
+  });
+  it("uploads, reorders, replaces and deletes images, rejecting other files", async () => {
+    const two = upload("files", "a.png", PNG);
+    two.append("files", new Blob([new Uint8Array(PNG)]), "b.png");
+    await admin.ok("POST", `/admin/products/${syrup.id}/images`, two);
+    expect((await admin.call("POST", `/admin/products/${syrup.id}/images`, upload("files", "x.png", "<svg onload=alert(1)>"))).status).toBe(400);
+    expect((await admin.call("POST", `/admin/products/${syrup.id}/images`, upload("files", "big.png", Buffer.concat([PNG, Buffer.alloc(6e6)])))).status).toBe(413);
+    let images = (await admin.ok("GET", `/admin/products/${syrup.id}`)).images;
+    expect(images).toHaveLength(2);
+    expect((await client().call("GET", `/files/${images[0].fileId}`)).type).toBe("image/png");
+    await admin.ok("POST", `/admin/images/${images[1].id}/primary`);
+    await admin.ok("PUT", `/admin/images/${images[0].id}`, upload("files", "c.png", PNG));
+    await admin.ok("DELETE", `/admin/images/${images[1].id}`);
+    images = (await admin.ok("GET", `/admin/products/${syrup.id}`)).images;
+    expect(images).toHaveLength(1);
+  });
+  it("imports images from a ZIP by SKU", async () => {
+    const zip = new AdmZip();
+    zip.addFile("RX-1.png", PNG);
+    zip.addFile("UNKNOWN.png", PNG);
+    const r = await admin.ok("POST", "/admin/images/zip", upload("file", "i.zip", zip.toBuffer()));
+    expect(r.added).toBe(1);
+    expect(r.skipped).toHaveLength(1);
+  });
+  it("imports CSV all-or-nothing, with dry run and stock", async () => {
+    const head = "sku,name,mrp,price,category,batchNo,expiry,quantity\n";
+    const good = head + 'CSV-1,"Tablet, 10s",50,45.50,Imported,L1,2031-06-30,7\n';
+    const run = (text: string, dryRun = "false") => admin.ok("POST", "/admin/import/products", upload("file", "p.csv", text, { dryRun }));
+    expect(await run(good, "true")).toMatchObject({ saved: false, created: 1, errors: [] });
+    expect((await admin.ok("GET", "/products?q=Tablet")).total).toBe(0);
+    const bad = await run(good + "CSV-2,Bad,10,20,,,,\n");
+    expect(bad.saved).toBe(false);
+    expect(bad.errors[0]).toMatch(/^Row 3/);
+    expect((await admin.ok("GET", "/products?q=Tablet")).total).toBe(0);
+    expect(await run(good)).toMatchObject({ saved: true, created: 1 });
+    const p = (await admin.ok("GET", "/products?q=Tablet")).rows[0];
+    expect(p).toMatchObject({ name: "Tablet, 10s", price: 4550, stock: 7 });
+    expect(await run("sku,price\nCSV-1,40\n")).toMatchObject({ saved: true, updated: 1 });
+    expect((await admin.ok("GET", `/products/${p.id}`)).price).toBe(4000);
+  });
+  it("imports and exports Excel and escapes formulas in CSV", async () => {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet("p").addRows([["sku", "name", "mrp", "price"], ["XL-1", "=HYPERLINK(1)", 20, 18]]);
+    expect(await admin.ok("POST", "/admin/import/products", upload("file", "p.xlsx", Buffer.from(await wb.xlsx.writeBuffer())))).toMatchObject({ saved: true });
+    const csv = (await admin.ok("GET", "/admin/export/products?format=csv")).toString();
+    expect(csv).toContain("\"'=HYPERLINK(1)\"");
+    const out = new ExcelJS.Workbook();
+    await out.xlsx.load((await admin.ok("GET", "/admin/export/products?format=xlsx")) as never);
+    expect(out.worksheets[0].rowCount).toBeGreaterThan(3);
+  });
+  it("finds a product by barcode", async () => {
+    await makeProduct("BAR-1", { barcode: "8901234567890" });
+    expect((await admin.ok("GET", "/admin/barcode/8901234567890")).sku).toBe("BAR-1");
+    expect((await admin.call("GET", "/admin/barcode/000")).status).toBe(404);
+  });
+});
+
+describe("inventory and purchases", () => {
+  it("adds stock through purchases, blocks expired batches and negative stock", async () => {
+    const supplier = await admin.ok("POST", "/admin/suppliers", { name: "Acme Pharma" });
+    const p = await makeProduct("PUR-1");
+    const body = { supplierId: supplier.id, branchId, invoiceNo: "S-1", items: [{ sku: "PUR-1", batchNo: "Z", expiry: "2031-01-01", quantity: 10, costPrice: 500 }] };
+    await admin.ok("POST", "/admin/purchases", body);
+    expect((await admin.call("POST", "/admin/purchases", body)).status).toBe(409);
+    expect(await stock(p.id)).toBe(10);
+    expect((await admin.call("POST", "/admin/batches", { productId: p.id, branchId, batchNo: "OLD", expiry: "2020-01-01", quantity: 5 })).status).toBe(400);
+    const batch = (await admin.ok("GET", "/admin/batches?q=PUR-1")).rows[0];
+    expect((await admin.call("POST", `/admin/batches/${batch.id}/adjust`, { change: -11, reason: "x" })).status).toBe(409);
+    await admin.ok("POST", `/admin/batches/${batch.id}/adjust`, { change: -2, reason: "Damaged" });
+    expect(await stock(p.id)).toBe(8);
+    expect((await admin.ok("GET", `/admin/movements?product=${p.id}`)).total).toBe(2);
+  });
+});
+
+describe("orders, stock, payments and invoices", () => {
+  it("runs the whole COD lifecycle and syncs to the customer", async () => {
+    await alice.ok("PUT", "/cart", { productId: syrup.id, quantity: 3 });
+    const before = await stock(syrup.id);
+    const o = (await order(alice, aliceAddress)).data;
+    expect(o).toMatchObject({ status: "PENDING", subtotal: 30000, deliveryFee: 4000, total: 34000 });
+    expect(await stock(syrup.id)).toBe(before - 3);
+    expect((await admin.ok("GET", `/admin/orders?q=${o.id}`)).total).toBe(1);
+    expect((await alice.call("GET", `/orders/${o.id}/invoice`)).status).toBe(404);
+    expect((await admin.call("POST", `/admin/orders/${o.id}/status`, { status: "DELIVERED" })).status).toBe(409);
+    await admin.ok("POST", `/admin/orders/${o.id}/delivery`, { deliveryName: "Ravi", deliveryPhone: "9876500000" });
+    for (const status of ["CONFIRMED", "PROCESSING", "PACKED", "OUT_FOR_DELIVERY", "DELIVERED"]) await admin.ok("POST", `/admin/orders/${o.id}/status`, { status });
+    const seen = await alice.ok("GET", `/orders/${o.id}`);
+    expect(seen).toMatchObject({ status: "DELIVERED", paymentStatus: "PAID", deliveryName: "Ravi" });
+    expect(seen.events).toHaveLength(6);
+    const pdf = await alice.call("GET", `/orders/${o.id}/invoice`);
+    expect(pdf.type).toBe("application/pdf");
+    expect(pdf.data.subarray(0, 5).toString()).toBe("%PDF-");
+    expect((await admin.ok("GET", "/admin/invoices")).rows.filter((i: any) => i.orderId === o.id)).toHaveLength(1);
+    expect((await bob.call("GET", `/orders/${o.id}`)).status).toBe(404);
+    expect((await bob.call("GET", `/orders/${o.id}/invoice`)).status).toBe(404);
+    expect((await alice.ok("GET", "/notifications")).length).toBeGreaterThanOrEqual(6);
+
+    await alice.ok("POST", `/orders/${o.id}/return`, { reason: "Wrong item" });
+    await admin.ok("POST", `/admin/orders/${o.id}/status`, { status: "RETURNED", restock: true });
+    expect(await stock(syrup.id)).toBe(before);
+    expect((await alice.ok("GET", `/orders/${o.id}`)).paymentStatus).toBe("REFUND_DUE");
+    await admin.ok("POST", `/admin/orders/${o.id}/payment`, { action: "REFUNDED" });
+
+    expect((await alice.ok("POST", `/orders/${o.id}/reorder`)).skipped).toEqual([]);
+    expect((await alice.ok("GET", "/cart")).items[0].quantity).toBe(3);
+    await alice.ok("PUT", "/cart", { productId: syrup.id, quantity: 0 });
+  });
+  it("restocks on cancellation exactly once", async () => {
+    const before = await stock(syrup.id);
+    await alice.ok("PUT", "/cart", { productId: syrup.id, quantity: 2 });
+    const o = (await order(alice, aliceAddress)).data;
+    const results = await Promise.all([1, 2].map(() => alice.call("POST", `/orders/${o.id}/cancel`, { reason: "Changed mind" })));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await stock(syrup.id)).toBe(before);
+  });
+  it("creates one order for a double-submitted checkout", async () => {
+    await alice.ok("PUT", "/cart", { productId: syrup.id, quantity: 1 });
+    const body = { addressId: aliceAddress, paymentMethod: "COD", idempotencyKey: "same-key-123456" };
+    const [a, b] = await Promise.all([alice.ok("POST", "/orders", body), alice.ok("POST", "/orders", body)]);
+    expect(a.id).toBe(b.id);
+  });
+  it("never oversells when two customers buy the last units at once", async () => {
+    const p = await makeProduct("LAST-1", {}, 1);
+    await alice.ok("PUT", "/cart", { productId: p.id, quantity: 1 });
+    await bob.ok("PUT", "/cart", { productId: p.id, quantity: 1 });
+    const results = await Promise.all([order(alice, aliceAddress), order(bob, bobAddress)]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await stock(p.id)).toBe(0);
+    for (const c of [alice, bob]) await c.ok("PUT", "/cart", { productId: p.id, quantity: 0 });
+  });
+  it("requires an approved prescription and protects the file", async () => {
+    await alice.ok("PUT", "/cart", { productId: rxDrug.id, quantity: 1 });
+    expect((await order(alice, aliceAddress)).status).toBe(400);
+    expect((await alice.call("POST", "/prescriptions", upload("file", "rx.pdf", "not a pdf"))).status).toBe(400);
+    const rx = await alice.ok("POST", "/prescriptions", upload("file", "rx.pdf", "%PDF-1.4 test"));
+    expect((await bob.call("GET", `/files/${rx.fileId}`)).status).toBe(404);
+    expect((await client().call("GET", `/files/${rx.fileId}`)).status).toBe(404);
+    expect((await alice.call("GET", `/files/${rx.fileId}`)).status).toBe(200);
+    expect((await order(bob, bobAddress, { prescriptionId: rx.id })).status).toBe(400);
+    const o = (await order(alice, aliceAddress, { prescriptionId: rx.id })).data;
+    expect((await admin.call("POST", `/admin/orders/${o.id}/status`, { status: "CONFIRMED" })).status).toBe(409);
+    await admin.ok("POST", `/admin/prescriptions/${rx.id}`, { status: "APPROVED" });
+    await admin.ok("POST", `/admin/orders/${o.id}/status`, { status: "CONFIRMED" });
+  });
+  it("handles UPI: QR, reference, verification and duplicate reference", async () => {
+    await alice.ok("PUT", "/cart", { productId: syrup.id, quantity: 1 });
+    expect((await order(alice, aliceAddress, { paymentMethod: "UPI" })).status).toBe(400);
+    expect((await admin.call("PUT", "/admin/payment-settings", { codEnabled: true, upiEnabled: true, upiId: "", upiName: "" })).status).toBe(400);
+    await admin.ok("PUT", "/admin/payment-settings", { codEnabled: true, upiEnabled: true, upiId: "store@okbank", upiName: "Store" });
+    const o = (await order(alice, aliceAddress, { paymentMethod: "UPI" })).data;
+    const view = await alice.ok("GET", `/orders/${o.id}`);
+    expect(view.upi.qr).toMatch(/^data:image\/png/);
+    expect(view.upi.link).toContain("am=140.00");
+    expect((await admin.call("POST", `/admin/orders/${o.id}/status`, { status: "CONFIRMED" })).status).toBe(409);
+    await alice.ok("POST", `/orders/${o.id}/payment`, { upiRef: "123456789012" });
+    await admin.ok("POST", `/admin/orders/${o.id}/payment`, { action: "APPROVE" });
+    expect((await admin.call("POST", `/admin/orders/${o.id}/payment`, { action: "APPROVE" })).status).toBe(409);
+    await bob.ok("PUT", "/cart", { productId: syrup.id, quantity: 1 });
+    const o2 = (await order(bob, bobAddress, { paymentMethod: "UPI" })).data;
+    expect((await bob.call("POST", `/orders/${o2.id}/payment`, { upiRef: "123456789012" })).status).toBe(409);
+  });
+  it("applies coupons on the server and enforces pincodes", async () => {
+    const c = await admin.ok("POST", "/admin/discounts", { code: "save10", type: "PERCENT", value: 10, minOrder: 5000 });
+    await alice.ok("PUT", "/cart", { productId: syrup.id, quantity: 1 });
+    expect(await alice.ok("GET", "/cart?coupon=SAVE10")).toMatchObject({ discount: 1000, total: 13000 });
+    expect((await alice.call("GET", "/cart?coupon=NOPE")).status).toBe(400);
+    await admin.ok("PUT", "/admin/settings", { deliveryPincodes: "110001" });
+    expect((await order(alice, aliceAddress)).status).toBe(400);
+    await admin.ok("PUT", "/admin/settings", { deliveryPincodes: "" });
+    expect((await order(alice, aliceAddress, { couponCode: "save10" })).data).toMatchObject({ discount: 1000, couponCode: "SAVE10" });
+    await admin.ok("DELETE", `/admin/discounts/${c.id}`);
+  });
+});
+
+describe("remaining screens' endpoints", () => {
+  it("wishlist, address edit/delete, profile", async () => {
+    await alice.ok("PUT", "/wishlist", { productId: syrup.id, saved: true });
+    expect(await alice.ok("GET", "/wishlist")).toHaveLength(1);
+    await alice.ok("PUT", "/wishlist", { productId: syrup.id, saved: false });
+    const a = await addAddress(alice);
+    expect((await bob.call("DELETE", `/addresses/${a}`)).status).toBe(404);
+    await alice.ok("DELETE", `/addresses/${a}`);
+    await alice.ok("PUT", "/me", { name: "Alice", email: "alice@test.local" });
+  });
+  it("support, broadcast, branches, reports, dashboard, logs, password", async () => {
+    await client().ok("POST", "/tickets", { name: "V", contact: "9000000000", message: "Hello" });
+    const t = (await admin.ok("GET", "/admin/tickets")).rows[0];
+    await admin.ok("POST", `/admin/tickets/${t.id}/close`);
+    expect((await admin.ok("POST", "/admin/notifications", { title: "Offer", body: "Hi" })).sent).toBeGreaterThan(1);
+    await alice.ok("POST", "/notifications/read");
+    const b = await admin.ok("POST", "/admin/branches", { name: "Second" });
+    await admin.ok("PUT", `/admin/branches/${b.id}`, { name: "Second Branch" });
+    await admin.ok("DELETE", `/admin/branches/${b.id}`);
+    expect((await admin.call("DELETE", `/admin/branches/${branchId}`)).status).toBe(400);
+    for (const type of ["sales", "products", "gst", "stock"]) {
+      expect(Array.isArray((await admin.ok("GET", `/admin/reports/${type}`)).rows)).toBe(true);
+      expect((await admin.call("GET", `/admin/reports/${type}?format=xlsx`)).status).toBe(200);
+    }
+    expect((await admin.ok("GET", "/admin/dashboard")).ordersToday).toBeGreaterThan(0);
+    expect((await admin.ok("GET", "/admin/logs")).total).toBeGreaterThan(10);
+    const customers = await admin.ok("GET", "/admin/customers?q=9000000002");
+    await admin.ok("POST", `/admin/customers/${customers.rows[0].id}/active`, { active: false });
+    expect((await bob.call("GET", "/cart")).status).toBe(401);
+    expect((await admin.call("PUT", "/me/password", { current: "wrong", next: "new-password-456" })).status).toBe(400);
+    await admin.ok("PUT", "/me/password", { current: "test-password-123", next: "new-password-456" });
+  });
+});

@@ -1,0 +1,303 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// All money values are integer paise.
+
+model Branch {
+  id        Int     @id @default(autoincrement())
+  name      String  @unique
+  address   String  @default("")
+  phone     String  @default("")
+  isDefault Boolean @default(false)
+  active    Boolean @default(true)
+  batches   Batch[]
+  staff     User[]
+}
+
+model User {
+  id            Int            @id @default(autoincrement())
+  name          String         @default("")
+  phone         String?        @unique
+  email         String?        @unique
+  passwordHash  String?
+  role          String         @default("CUSTOMER")
+  active        Boolean        @default(true)
+  branchId      Int?
+  branch        Branch?        @relation(fields: [branchId], references: [id])
+  createdAt     DateTime       @default(now())
+  sessions      Session[]
+  addresses     Address[]
+  cart          CartItem[]
+  wishlist      WishlistItem[]
+  orders        Order[]
+  prescriptions Prescription[]
+  notifications Notification[]
+}
+
+model Session {
+  id        String   @id
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+model Otp {
+  phone     String   @id
+  codeHash  String
+  attempts  Int      @default(0)
+  expiresAt DateTime
+}
+
+model RateLimit {
+  key     String   @id
+  count   Int
+  resetAt DateTime
+}
+
+model Address {
+  id      Int    @id @default(autoincrement())
+  userId  Int
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name    String
+  phone   String
+  line1   String
+  line2   String @default("")
+  city    String
+  state   String
+  pincode String
+}
+
+model Category {
+  id          Int       @id @default(autoincrement())
+  name        String    @unique
+  description String    @default("")
+  products    Product[]
+}
+
+model File {
+  id        Int      @id @default(autoincrement())
+  name      String
+  mime      String
+  size      Int
+  data      Bytes
+  isPrivate Boolean  @default(false)
+  ownerId   Int?
+  createdAt DateTime @default(now())
+}
+
+model Product {
+  id           Int            @id @default(autoincrement())
+  sku          String         @unique
+  barcode      String?        @unique
+  name         String
+  brand        String         @default("")
+  composition  String         @default("")
+  manufacturer String         @default("")
+  packSize     String         @default("")
+  description  String         @default("")
+  categoryId   Int?
+  category     Category?      @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  mrp          Int
+  price        Int
+  gstRate      Int            @default(12)
+  hsn          String         @default("")
+  requiresRx   Boolean        @default(false)
+  onlineSale   Boolean        @default(true)
+  lowStockAt   Int            @default(10)
+  active       Boolean        @default(true)
+  createdAt    DateTime       @default(now())
+  images       ProductImage[]
+  batches      Batch[]
+}
+
+model ProductImage {
+  id        Int     @id @default(autoincrement())
+  productId Int
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  fileId    Int
+  position  Int     @default(0)
+}
+
+model Batch {
+  id        Int      @id @default(autoincrement())
+  productId Int
+  product   Product  @relation(fields: [productId], references: [id])
+  branchId  Int
+  branch    Branch   @relation(fields: [branchId], references: [id])
+  batchNo   String
+  expiry    DateTime @db.Date
+  quantity  Int
+  costPrice Int      @default(0)
+
+  @@unique([productId, branchId, batchNo])
+}
+
+model StockMovement {
+  id        Int      @id @default(autoincrement())
+  productId Int
+  batchId   Int
+  change    Int
+  reason    String
+  ref       String   @default("")
+  userId    Int?
+  createdAt DateTime @default(now())
+}
+
+model Supplier {
+  id        Int        @id @default(autoincrement())
+  name      String     @unique
+  phone     String     @default("")
+  email     String     @default("")
+  gstin     String     @default("")
+  drugLicence String   @default("")
+  address   String     @default("")
+  purchases Purchase[]
+}
+
+model Purchase {
+  id         Int      @id @default(autoincrement())
+  supplierId Int
+  supplier   Supplier @relation(fields: [supplierId], references: [id])
+  branchId   Int
+  invoiceNo  String
+  total      Int
+  items      Json
+  createdAt  DateTime @default(now())
+
+  @@unique([supplierId, invoiceNo])
+}
+
+model CartItem {
+  userId    Int
+  user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId Int
+  quantity  Int
+
+  @@id([userId, productId])
+}
+
+model WishlistItem {
+  userId    Int
+  user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId Int
+
+  @@id([userId, productId])
+}
+
+model Prescription {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id])
+  fileId    Int
+  status    String   @default("PENDING")
+  note      String   @default("")
+  createdAt DateTime @default(now())
+  orders    Order[]
+}
+
+model Order {
+  id             Int           @id @default(autoincrement())
+  userId         Int
+  user           User          @relation(fields: [userId], references: [id])
+  idempotencyKey String
+  status         String        @default("PENDING")
+  paymentMethod  String
+  paymentStatus  String        @default("UNPAID")
+  upiRef         String?       @unique
+  subtotal       Int
+  discount       Int           @default(0)
+  deliveryFee    Int           @default(0)
+  total          Int
+  couponCode     String?
+  address        Json
+  prescriptionId Int?
+  prescription   Prescription? @relation(fields: [prescriptionId], references: [id])
+  deliveryName   String        @default("")
+  deliveryPhone  String        @default("")
+  cancelReason   String        @default("")
+  createdAt      DateTime      @default(now())
+  items          OrderItem[]
+  events         OrderEvent[]
+  invoice        Invoice?
+
+  @@unique([userId, idempotencyKey])
+}
+
+model OrderItem {
+  id          Int    @id @default(autoincrement())
+  orderId     Int
+  order       Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId   Int
+  name        String
+  quantity    Int
+  price       Int
+  mrp         Int
+  gstRate     Int
+  hsn         String @default("")
+  allocations Json
+}
+
+model OrderEvent {
+  id        Int      @id @default(autoincrement())
+  orderId   Int
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  status    String
+  note      String   @default("")
+  createdAt DateTime @default(now())
+}
+
+model Invoice {
+  id        Int      @id @default(autoincrement())
+  orderId   Int      @unique
+  order     Order    @relation(fields: [orderId], references: [id])
+  createdAt DateTime @default(now())
+}
+
+model Coupon {
+  id        Int       @id @default(autoincrement())
+  code      String    @unique
+  type      String
+  value     Int
+  minOrder  Int       @default(0)
+  active    Boolean   @default(true)
+  expiresAt DateTime?
+}
+
+model Notification {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+model Ticket {
+  id        Int      @id @default(autoincrement())
+  name      String
+  contact   String
+  message   String
+  status    String   @default("OPEN")
+  createdAt DateTime @default(now())
+}
+
+model ActivityLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int?
+  action    String
+  detail    String   @default("")
+  createdAt DateTime @default(now())
+}
+
+model Setting {
+  id   Int  @id
+  data Json
+}
