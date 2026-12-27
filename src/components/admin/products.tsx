@@ -38,16 +38,23 @@ export function ImageManager({ productId }: { productId: number }) {
   const { busy, run } = useAction();
   const send = async (path: string, method: string, files: FileList | null) => {
     if (!files?.length) return;
-    const body = new FormData();
-    for (const f of files) body.append("files", f);
-    if (await run(() => api(path, method, body), "Image saved")) await load.reload();
+    // One request per file, so several photos do not exceed the host's request limit.
+    const list = [...files];
+    await run(async () => {
+      for (const f of list) {
+        const body = new FormData();
+        body.append("files", f);
+        await api(path, method, body);
+      }
+    }, "Image saved");
+    await load.reload();
   };
   const act = async (path: string, method: string) => { await api(path, method); await load.reload(); };
   return (
     <State load={load}>{(p) => (
       <div className="card">
         <h2 className="mb-2 font-semibold">Images — {p.name}</h2>
-        <label className="text-sm">Add images (JPG, PNG, WEBP, max 5 MB each)
+        <label className="text-sm">Add images (JPG, PNG, WEBP, max 4 MB each)
           <input type="file" aria-label="Add images" accept="image/jpeg,image/png,image/webp" multiple disabled={busy} onChange={(e) => { send(`/admin/products/${productId}/images`, "POST", e.target.files); e.target.value = ""; }} />
         </label>
         <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { can, checkPassword, COOKIE, createSession, hashPassword, isStaff, PERMISSIONS, rateLimit, readToken, sendOtp, sha, verifyOtp, type Permission } from "../auth";
 import { db } from "../db";
 import { fail, parse, phone, required, text } from "../http";
+import { bootstrapAdmin } from "../services/bootstrap";
 import { route } from "../router";
 
 export const publicUser = (u: { id: number; name: string; phone: string | null; email: string | null; role: string }) => ({
@@ -28,6 +29,7 @@ route("POST", "/auth/otp/verify", "public", async (c) => {
 route("POST", "/auth/admin/login", "public", async (c) => {
   const v = parse(z.object({ email: z.string().trim().toLowerCase().email(), password: required() }), await c.json());
   await rateLimit(`login:${v.email}`, 8, 900);
+  await bootstrapAdmin();
   const user = await db.user.findUnique({ where: { email: v.email } });
   if (!user?.passwordHash || !user.active || !isStaff(user.role) || !checkPassword(v.password, user.passwordHash)) fail(401, "Wrong email or password");
   await db.rateLimit.deleteMany({ where: { key: `login:${v.email}` } });

@@ -13,7 +13,7 @@ export function sniff(b: Uint8Array) {
 }
 
 export async function saveFile(name: string, data: Uint8Array, opts: { pdf?: boolean; isPrivate?: boolean; ownerId?: number }, tx: Tx = db) {
-  if (data.length > 5 * MB) fail(413, `${name}: files must be 5 MB or smaller`);
+  if (data.length > 4 * MB) fail(413, `${name}: files must be 4 MB or smaller`);
   const mime = sniff(data);
   if (!mime || (mime === "application/pdf" && !opts.pdf)) fail(400, `${name}: only JPG, PNG, WEBP${opts.pdf ? " or PDF" : ""} files are allowed`);
   return tx.file.create({

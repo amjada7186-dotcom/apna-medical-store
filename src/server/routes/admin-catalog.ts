@@ -92,7 +92,7 @@ route("DELETE", "/admin/images/:id", "catalog", async (c) => {
 /* ZIP of images named SKU.jpg, SKU_2.png ... */
 route("POST", "/admin/images/zip", "catalog", async (c) => {
   const [f] = await uploaded(await c.form(), "file");
-  if (f.data.length > 25 * 1024 * 1024) fail(413, "ZIP files must be 25 MB or smaller");
+  if (f.data.length > 4 * 1024 * 1024) fail(413, "ZIP files must be 4 MB or smaller");
   let entries;
   try { entries = new AdmZip(Buffer.from(f.data)).getEntries().filter((e) => !e.isDirectory && !e.entryName.startsWith("__MACOSX")); }
   catch { return fail(400, "This ZIP file could not be read"); }
@@ -106,7 +106,7 @@ route("POST", "/admin/images/zip", "catalog", async (c) => {
     const p = (await db.product.findUnique({ where: { sku: base } })) ?? (await db.product.findUnique({ where: { sku: base.replace(/_\d+$/, "") } }));
     if (!p) { skipped.push(`${e.name}: no product with this SKU`); continue; }
     try {
-      if (e.header.size > 5 * 1024 * 1024) fail(413, `${e.name}: larger than 5 MB`);
+      if (e.header.size > 4 * 1024 * 1024) fail(413, `${e.name}: larger than 4 MB`);
       await db.$transaction(async (tx) => {
         const file = await saveFile(e.name, e.getData(), {}, tx);
         const position = ((await tx.productImage.aggregate({ where: { productId: p.id }, _max: { position: true } }))._max.position ?? 0) + 1;

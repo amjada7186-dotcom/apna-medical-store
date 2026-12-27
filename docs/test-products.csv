@@ -1,0 +1,4 @@
+sku,name,barcode,brand,category,mrp,price,gstRate,requiresRx,batchNo,expiry,quantity,costPrice
+TEST-001,[TEST] Sample Balm,1000000000017,TestBrand,Test Care,100,90,12,no,TB1,2031-12-31,50,60
+TEST-002,[TEST] Sample Syrup,1000000000024,TestBrand,Test Care,150,135,12,no,TB2,2031-12-31,30,90
+TEST-003,[TEST] Sample Rx Tablet,1000000000031,TestBrand,Test Prescription,200,180,5,yes,TB3,2031-12-31,20,120

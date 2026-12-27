@@ -15,7 +15,8 @@ export function route(method: string, path: string, access: Access, handler: (c:
   routes.push({ method, parts: path.split("/").filter(Boolean), access, handler });
 }
 
-const MAX_BODY = 25 * 1024 * 1024;
+// Serverless hosts cap request bodies; keep the limit the same everywhere.
+const MAX_BODY = 4.5 * 1024 * 1024;
 
 export async function dispatch(req: Request): Promise<Response> {
   try {
@@ -35,7 +36,7 @@ export async function dispatch(req: Request): Promise<Response> {
     if (req.method !== "GET") {
       const origin = req.headers.get("origin");
       if (origin && new URL(origin).host !== req.headers.get("host") && readToken(req)?.viaCookie !== false) fail(403, "Cross-site request blocked");
-      if (Number(req.headers.get("content-length")) > MAX_BODY) fail(413, "Upload is too large (25 MB maximum)");
+      if (Number(req.headers.get("content-length")) > MAX_BODY) fail(413, "Upload is too large (4 MB maximum)");
     }
 
     const user = await currentUser(req);

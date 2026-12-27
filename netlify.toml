@@ -1,0 +1,7 @@
+# Test deployment. Netlify applies netlify/database/migrations before publishing.
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"

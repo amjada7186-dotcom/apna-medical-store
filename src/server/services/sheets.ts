@@ -24,7 +24,7 @@ export function parseCsv(input: string) {
 
 /** Reads a CSV or XLSX upload into objects keyed by the header row. */
 export async function readSheet(name: string, data: Uint8Array) {
-  if (data.length > 5 * 1024 * 1024) fail(413, "Import files must be 5 MB or smaller");
+  if (data.length > 4 * 1024 * 1024) fail(413, "Import files must be 4 MB or smaller");
   let rows: string[][] = [];
   if (/\.csv$/i.test(name)) rows = parseCsv(Buffer.from(data).toString("utf8"));
   else if (/\.xlsx$/i.test(name)) {

@@ -12,7 +12,7 @@ function Prescriptions() {
         const form = e.currentTarget;
         if (await run(() => api("/prescriptions", "POST", new FormData(form)), "Prescription uploaded")) { form.reset(); load.reload(); }
       }}>
-        <label className="text-sm">Photo or PDF (max 5 MB) <input type="file" name="file" accept="image/jpeg,image/png,image/webp,application/pdf" required /></label>
+        <label className="text-sm">Photo or PDF (max 4 MB) <input type="file" name="file" accept="image/jpeg,image/png,image/webp,application/pdf" required /></label>
         <button className="btn" disabled={busy}>{busy ? "Uploading…" : "Upload"}</button>
       </form>
       <State load={load}>{(rows) => <Table head={["No.", "Uploaded", "Status", "Pharmacist note", "File"]} rows={rows.map((r: any) => [`#${r.id}`, date(r.createdAt), label(r.status), r.note, <a className="text-blue-700" href={`/api/files/${r.fileId}`} target="_blank">View</a>])} />}</State>

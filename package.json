@@ -24,6 +24,7 @@
   },
   "homepage": "https://github.com/amjada7186-dotcom/apna-medical-store#readme",
   "dependencies": {
+    "@netlify/database": "^2.0.6",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "adm-zip": "^0.6.1",
