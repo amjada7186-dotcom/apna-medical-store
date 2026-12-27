@@ -1,0 +1,26 @@
+# Free test deployment on Render. The database is a separate free Neon project.
+services:
+  - type: web
+    name: apna-medical-store-test
+    runtime: node
+    plan: free
+    region: singapore
+    branch: build/initial-app
+    buildCommand: npm ci --include=dev && npm run build && npm run db:migrate
+    startCommand: npm start
+    autoDeployTrigger: "off"
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: APP_ENV
+        value: test
+      - key: OTP_DEV_MODE
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: SITE_PASSWORD
+        sync: false
