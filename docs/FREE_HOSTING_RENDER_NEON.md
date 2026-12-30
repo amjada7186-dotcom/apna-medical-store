@@ -19,6 +19,12 @@ Test data only. No payment card is needed; if either site asks for one, stop.
 
 Automatic deploys are off. To update: **Manual Deploy → Deploy latest commit**.
 
+## Build and start commands
+- Build: `npm ci --include=dev && npm run build`
+- Start: `npm run start:render` (applies migrations, checks all tables, then starts)
+
+A service created by hand (not as a Blueprint) does not read `render.yaml`: set both under Settings.
+
 ## Limits
 - The site sleeps after 15 idle minutes; the next visit takes about a minute.
 - 750 free hours a month; 512 MB memory.

@@ -6,8 +6,8 @@ services:
     plan: free
     region: singapore
     branch: build/initial-app
-    buildCommand: npm ci --include=dev && npm run build && npm run db:migrate
-    startCommand: npm start
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run start:render
     autoDeployTrigger: "off"
     envVars:
       - key: NODE_VERSION
