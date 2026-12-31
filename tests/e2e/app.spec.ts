@@ -116,8 +116,11 @@ test("customer shops and admin fulfils the order", async ({ browser }) => {
     await admin.getByTestId("order-detail").getByRole("button", { name: step, exact: true }).click();
     await toast(admin, "Status updated");
   }
-  await shop.getByRole("button", { name: "Refresh" }).click();
-  await expect(shop.getByTestId("order-status")).toContainText("Delivered");
+  // The last status change may still be saving, so refresh until it shows.
+  await expect(async () => {
+    await shop.getByRole("button", { name: "Refresh" }).click();
+    await expect(shop.getByTestId("order-status")).toContainText("Delivered", { timeout: 1000 });
+  }).toPass({ timeout: 15000 });
   const [invoice] = await Promise.all([shop.waitForEvent("download"), shop.getByRole("link", { name: "Download invoice" }).click()]);
   expect(invoice.suggestedFilename()).toMatch(/invoice-\d+\.pdf/);
   await shop.getByRole("button", { name: "Reorder" }).click();
