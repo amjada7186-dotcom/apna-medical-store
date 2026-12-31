@@ -21,7 +21,7 @@ Automatic deploys are off. To update: **Manual Deploy → Deploy latest commit**
 
 ## Build and start commands
 - Build: `npm ci --include=dev && npm run build`
-- Start: `npm run start:render` (applies migrations, checks all tables, then starts)
+- Start: `npm start` (applies migrations, checks all tables, then starts)
 
 A service created by hand (not as a Blueprint) does not read `render.yaml`: set both under Settings.
 
