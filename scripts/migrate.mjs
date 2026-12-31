@@ -24,8 +24,15 @@ const models = [...readFileSync(new URL("../prisma/schema.prisma", import.meta.u
 const client = new pg.Client({ connectionString: url.href });
 await client.connect();
 const { rows } = await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema = $1", [schema]);
-await client.end();
 const have = new Set(rows.map((r) => r.table_name));
 const missing = models.filter((m) => !have.has(m));
 if (missing.length) stop(`Missing tables: ${missing.join(", ")}`);
 console.log(`[database] OK: all ${models.length} tables exist`);
+
+// Product stock is counted per branch, so the shop needs one even before the first staff login.
+if (!process.argv.includes("--check-only")) {
+  const table = `"${schema.replaceAll('"', '""')}"."Branch"`;
+  const added = await client.query(`INSERT INTO ${table} (name, "isDefault") SELECT 'Main Store', true WHERE NOT EXISTS (SELECT 1 FROM ${table})`);
+  if (added.rowCount) console.log("[database] created the first branch: Main Store");
+}
+await client.end();

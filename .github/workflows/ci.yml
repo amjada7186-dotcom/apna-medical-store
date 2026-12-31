@@ -40,6 +40,16 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "INSERT INTO \"Category\" (name) VALUES ('keep-me')"
           node scripts/migrate.mjs
           test "$(psql "$DATABASE_URL" -tAc "SELECT count(*) FROM \"Category\" WHERE name='keep-me'")" = 1
+      - name: Public APIs work on a brand new database (npm start, as on Render)
+        run: |
+          npm start -- -p 3200 > /tmp/start.log 2>&1 &
+          for i in $(seq 60); do curl -sf -o /dev/null localhost:3200/api/categories && break; sleep 1; done
+          cat /tmp/start.log
+          curl -sf localhost:3200/api/products
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:3200/api/cart)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:3200/api/orders)" = 401
+          test "$(psql "$DATABASE_URL" -tAc 'SELECT count(*) FROM "Branch"')" = 1
+          kill %1
       - name: API tests
         run: npm test
       - name: Browser tests
