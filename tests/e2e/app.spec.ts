@@ -167,3 +167,23 @@ for (const [device, viewport] of [["phone", { width: 360, height: 740 }], ["tabl
     expect(failed).toEqual([]);
   });
 }
+
+test("login screen signs up a new customer, goes to the homepage, and Back works", async ({ page }) => {
+  await page.goto("/about");
+  await page.getByRole("link", { name: "Login", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Login or sign up" })).toBeVisible();
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page).toHaveURL(/\/about$/);
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/login");
+    await expect(page.getByRole("list", { name: "Offers" })).toContainText("Free delivery");
+    await noOverflow(page, "/login");
+  }
+  await page.getByLabel("Mobile number").fill("9222222222"); // never used before, so this is a signup
+  await page.getByRole("button", { name: "Send OTP" }).click();
+  await page.getByLabel(/OTP sent to/).fill((await page.getByTestId("dev-otp").textContent())!);
+  await page.getByRole("button", { name: "Verify and login" }).click();
+  await expect(page.getByRole("button", { name: "Logout" })).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe("/");
+});
