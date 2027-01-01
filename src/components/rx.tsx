@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ADDRESS_FIELDS } from "./account";
 import { api, date, Form, label, money, State, Table, useAction, useLoad } from "./ui";
 
@@ -64,6 +64,8 @@ export function RxEntry() {
   const [open, setOpen] = useState(false);
   const [sent, setSent] = useState<{ id: number; code: string }>();
   const [address, setAddress] = useState<number>();
+  // Open by default, so that an upload goes to the pharmacist queue. Checkout visitors came for the form below.
+  useEffect(() => { if (new URLSearchParams(window.location.search).get("for") !== "checkout") setOpen(true); }, []);
   const addresses = useLoad(open ? "/addresses" : null);
   const { busy, run } = useAction();
   return (

@@ -36,7 +36,7 @@ function Checkout() {
           <section className="card">
             <h2 className="mb-2 font-semibold">Prescription (required)</h2>
             {prescriptions.data?.filter((p: any) => p.status !== "REJECTED").map((p: any) => <label key={p.id} className="mb-1 flex gap-2 text-sm"><input type="radio" name="rx" checked={rx === p.id} onChange={() => setRx(p.id)} />Prescription #{p.id} ({p.status.toLowerCase()})</label>)}
-            <Link href="/prescriptions" className="text-sm text-blue-700">Upload a prescription</Link>
+            <Link href="/prescriptions?for=checkout" className="text-sm text-blue-700">Upload a prescription</Link>
           </section>
         )}
         <section className="card">

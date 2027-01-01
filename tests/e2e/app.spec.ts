@@ -345,7 +345,7 @@ test("prescription upload, pharmacist approval, customer confirmation and invoic
   await shop.goto("/");
   await shop.getByRole("link", { name: "अपना पर्चा अपलोड करें" }).click();
   await expect(shop.getByRole("heading", { name: "Prescription Upload" })).toBeVisible();
-  await shop.getByRole("button", { name: "अपना पर्चा अपलोड करें" }).click();
+  await expect(shop.getByRole("button", { name: "अपना पर्चा अपलोड करें" })).toHaveAttribute("aria-expanded", "true"); // opens by itself
   await expect(shop.getByText("डॉक्टर का पर्चा फार्मासिस्ट को भेजें")).toBeVisible();
   await shop.getByLabel("Full name *").fill("Rx Customer");
   await shop.getByLabel("Mobile *").fill("9555555555");
@@ -361,6 +361,19 @@ test("prescription upload, pharmacist approval, customer confirmation and invoic
   await shop.getByRole("button", { name: "Submit prescription" }).click();
   const code = (await shop.getByTestId("rx-code").textContent())!;
   await noOverflow(shop, "/prescriptions");
+
+  // Each upload form feeds its own admin section, and neither creates a record in the other.
+  await admin.goto("/admin/prescription-requests");
+  await expect(admin.getByRole("row", { name: new RegExp(code) })).toBeVisible();
+  const oldCount = async () => (await (await admin.request.get("/api/admin/prescriptions")).json()).total as number;
+  const requestCount = async () => (await (await admin.request.get("/api/admin/rx")).json()).total as number;
+  const before = [await oldCount(), await requestCount()];
+  await shop.goto("/prescriptions?for=checkout");
+  await expect(shop.getByRole("button", { name: "अपना पर्चा अपलोड करें" })).toHaveAttribute("aria-expanded", "false");
+  await shop.getByLabel(/Photo or PDF/).setInputFiles({ name: "cart-rx.png", mimeType: "image/png", buffer: PNG });
+  await shop.getByRole("button", { name: "Upload", exact: true }).click();
+  await toast(shop, "Prescription uploaded");
+  expect([await oldCount(), await requestCount()]).toEqual([before[0] + 1, before[1]]);
 
   await pharma.goto("/admin/login");
   await pharma.getByLabel("Email").fill("bp@test.local");
@@ -387,7 +400,8 @@ test("prescription upload, pharmacist approval, customer confirmation and invoic
   await pharma.getByRole("button", { name: "Approve and send quotation" }).click();
   await toast(pharma, "Approved");
 
-  await shop.getByRole("link", { name: "Track this request" }).click();
+  await shop.goto("/orders");
+  await shop.getByRole("region", { name: "Prescription History" }).getByRole("row", { name: new RegExp(code) }).getByRole("link", { name: "View" }).click();
   await expect(shop.getByTestId("rx-status")).toHaveText("Approved, waiting for your confirmation");
   await expect(shop.getByTestId("grand-total")).toBeVisible();
   await expect(shop.getByRole("button", { name: "Request Changes" })).toBeVisible();

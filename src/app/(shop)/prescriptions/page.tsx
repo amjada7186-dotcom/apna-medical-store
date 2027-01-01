@@ -8,6 +8,7 @@ function Prescriptions() {
   const { busy, run } = useAction();
   return (
     <>
+      <p className="mb-2 text-sm text-slate-600">The upload below is only for prescription medicines you are buying from your cart. For a pharmacist quotation, use “अपना पर्चा अपलोड करें” above.</p>
       <form className="card mb-4 flex flex-wrap items-center gap-3" onSubmit={async (e) => {
         e.preventDefault();
         const form = e.currentTarget;
