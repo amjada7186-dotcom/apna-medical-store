@@ -1,5 +1,6 @@
 "use client";
 import { Customer } from "@/components/account";
+import { RxEntry } from "@/components/rx";
 import { api, date, label, State, Table, Title, useAction, useLoad } from "@/components/ui";
 
 function Prescriptions() {
@@ -19,4 +20,4 @@ function Prescriptions() {
     </>
   );
 }
-export default function Page() { return <><Title>Prescription Upload</Title><Customer><Prescriptions /></Customer></>; }
+export default function Page() { return <><Title>Prescription Upload</Title><Customer><RxEntry /><Prescriptions /></Customer></>; }

@@ -436,3 +436,167 @@ describe("remaining screens' endpoints", () => {
     await admin.ok("PUT", "/me/password", { current: "test-password-123", next: "new-password-456" });
   });
 });
+
+describe("prescription requests, pharmacist approval and quotations", () => {
+  let cara: Client, dev: Client, pharma: Client, unverified: Client, counter: Client;
+  let caraAddress: number, med: any, pharmaId: number;
+  const today = () => new Date(Date.now() + 5.5 * 36e5).toISOString().slice(0, 10);
+  const daysAgo = (d: number) => new Date(Date.now() + 5.5 * 36e5 - d * 864e5).toISOString().slice(0, 10);
+  const pages = (fields: Record<string, string>, ...files: [string, Buffer | string][]) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries(fields)) f.append(k, v);
+    for (const [name, data] of files) f.append("files", new Blob([new Uint8Array(Buffer.from(data))]), name);
+    return f;
+  };
+  const submit = async (c: Client, addressId: number) => (await c.ok("POST", "/rx", pages({ patientName: "Test Patient", mobile: "9876543210", addressId: String(addressId), notes: "Morning please" }, ["rx.png", PNG], ["rx2.pdf", "%PDF-1.4 test"]))) as { id: number; code: string };
+  const approval = (extra: any = {}, line: any = {}) => ({
+    lines: [{ productId: med.id, quantity: 3, price: 9000, strength: "500 mg", form: "Tablet", schedule: "H", ...line }],
+    prescription: { doctorName: "Dr Test", doctorRegNo: "UP-123", date: today(), course: "ACUTE" },
+    checks: { genuine: true, noRestricted: true, district: true }, note: "", ...extra,
+  });
+  const titles = async (c: Client) => (await c.ok("GET", "/notifications")).map((x: any) => x.title as string);
+  const staffLogin = async (role: string, email: string) => {
+    const u = await admin.ok("POST", "/admin/staff", { name: `Rx ${role}`, email, role, password: "staff-password-1" });
+    const c = client();
+    await c.ok("POST", "/auth/admin/login", { email, password: "staff-password-1" });
+    return { c, id: u.id as number };
+  };
+
+  beforeAll(async () => {
+    cara = await customer("9000000021");
+    dev = await customer("9000000022");
+    caraAddress = await addAddress(cara);
+    ({ c: pharma, id: pharmaId } = await staffLogin("PHARMACIST", "rx-pharma@test.local"));
+    unverified = (await staffLogin("PHARMACIST", "rx-new@test.local")).c;
+    counter = (await staffLogin("STAFF", "rx-counter@test.local")).c;
+    med = await makeProduct("RXQ-1", { name: "Quoted Medicine", requiresRx: true, gstRate: 12 }, 10);
+  });
+
+  it("validates uploads and keeps prescription files private", async () => {
+    const fields = { patientName: "P", mobile: "9876543210", addressId: String(caraAddress) };
+    expect((await client().call("POST", "/rx", pages(fields, ["rx.png", PNG]))).status).toBe(401);
+    expect((await cara.call("POST", "/rx", pages(fields, ["virus.png", "MZ not an image"]))).status).toBe(400);
+    expect((await cara.call("POST", "/rx", pages(fields))).status).toBe(400);
+    expect((await cara.call("POST", "/rx", pages({ ...fields, mobile: "123" }, ["rx.png", PNG]))).status).toBe(400);
+    expect((await dev.call("POST", "/rx", pages(fields, ["rx.png", PNG]))).status).toBe(400); // someone else's address
+    expect((await cara.call("POST", "/rx", pages(fields, ["big.pdf", Buffer.concat([Buffer.from("%PDF-"), Buffer.alloc(5 * 1024 * 1024)])]))).status).toBe(413);
+    expect((await cara.ok("GET", "/rx")).total).toBe(0); // failed uploads leave nothing behind
+
+    const { id, code } = await submit(cara, caraAddress);
+    expect(code).toBe(`RX-${String(id).padStart(6, "0")}`);
+    const file = (await cara.ok("GET", `/rx/${id}`)).files[0].id;
+    for (const [who, status] of [[cara, 200], [pharma, 200], [admin, 200], [dev, 404], [counter, 404], [client(), 404]] as const)
+      expect((await who.call("GET", `/files/${file}`)).status).toBe(status);
+    expect((await dev.call("GET", `/rx/${id}`)).status).toBe(404);
+    expect((await dev.call("POST", `/rx/${id}/confirm`, { paymentMethod: "COD", expectedTotal: 0 })).status).toBe(404);
+    for (const who of [cara, counter]) expect((await who.call("GET", "/admin/rx")).status).toBe(403);
+    expect((await cara.call("POST", `/admin/rx/${id}/approve`, approval())).status).toBe(403);
+    expect(await titles(cara)).toContain(`Prescription ${code} submitted`);
+  });
+
+  it("lets only a verified registered pharmacist review, and refuses restricted or stale prescriptions", async () => {
+    const { id } = await submit(cara, caraAddress);
+    for (const who of [admin, pharma, unverified]) {
+      expect((await who.call("POST", `/admin/rx/${id}/approve`, approval())).status).toBe(403);
+      expect((await who.call("POST", `/admin/rx/${id}/reject`, { reason: "no" })).status).toBe(403);
+    }
+    const record = { regNo: "up-999", council: "UP Pharmacy Council", checked: true };
+    expect((await pharma.call("PUT", `/admin/rx/pharmacists/${pharmaId}`, record)).status).toBe(403);
+    expect((await admin.call("PUT", `/admin/rx/pharmacists/${pharmaId}`, { ...record, checked: false })).status).toBe(400);
+    await admin.ok("PUT", `/admin/rx/pharmacists/${pharmaId}`, record);
+    expect((await pharma.ok("GET", `/admin/rx/${id}`)).canReview).toBe(true);
+    expect((await admin.ok("GET", `/admin/rx/${id}`)).canReview).toBe(false);
+    expect((await admin.call("POST", `/admin/rx/${id}/approve`, approval())).status).toBe(403);
+
+    const refuse = async (body: object, status: number) => expect((await pharma.call("POST", `/admin/rx/${id}/approve`, body)).status).toBe(status);
+    for (const schedule of ["H1", "X", "NARCOTIC"]) await refuse(approval({}, { schedule }), 409);
+    await refuse(approval({}, { schedule: undefined }), 400);
+    await refuse(approval({ checks: { genuine: true, noRestricted: false, district: true } }), 400);
+    await refuse(approval({ prescription: { doctorName: "D", doctorRegNo: "1", date: daysAgo(8), course: "ACUTE" } }), 409);
+    await refuse(approval({ prescription: { doctorName: "D", doctorRegNo: "1", date: daysAgo(31), course: "CHRONIC" } }), 409);
+    await refuse(approval({ prescription: { doctorName: "D", doctorRegNo: "1", date: daysAgo(-1), course: "ACUTE" } }), 400);
+    await refuse(approval({}, { price: 12001 }), 400);
+    await refuse(approval({}, { quantity: 11 }), 409);
+    expect((await cara.ok("GET", `/rx/${id}`)).status).toBe("SUBMITTED");
+
+    await pharma.ok("POST", `/admin/rx/${id}/reject`, { reason: "Not readable" });
+    const r = await cara.ok("GET", `/rx/${id}`);
+    expect([r.status, r.reason]).toEqual(["REJECTED", "Not readable"]);
+    expect((await pharma.call("POST", `/admin/rx/${id}/approve`, approval())).status).toBe(409);
+    expect((await cara.call("POST", `/rx/${id}/confirm`, { paymentMethod: "COD", expectedTotal: 0 })).status).toBe(409);
+  });
+
+  it("quotes, takes changes, and creates a COD order with invoice only on confirmation", async () => {
+    const other = await makeProduct("RXQ-CART", {}, 3);
+    await cara.ok("PUT", "/cart", { productId: other.id, quantity: 1 });
+    const cartBefore = JSON.stringify((await cara.ok("GET", "/cart")).items.map((i: any) => [i.productId, i.quantity]));
+    const { id, code } = await submit(cara, caraAddress);
+    expect((await pharma.ok("GET", `/admin/rx/${id}`)).reused.length).toBeGreaterThan(0);
+
+    await pharma.ok("POST", `/admin/rx/${id}/start`);
+    await pharma.ok("POST", `/admin/rx/${id}/message`, { text: "Which strength?", clarify: true });
+    expect((await cara.ok("GET", `/rx/${id}`)).status).toBe("CLARIFICATION");
+    await cara.ok("POST", `/rx/${id}/reply`, pages({ text: "500 mg" }));
+    expect((await cara.ok("GET", `/rx/${id}`)).status).toBe("UNDER_REVIEW");
+
+    await pharma.ok("POST", `/admin/rx/${id}/approve`, approval());
+    let r = await cara.ok("GET", `/rx/${id}`);
+    const fee = (await cara.ok("GET", "/store")).freeDeliveryAbove > 27000 ? (await cara.ok("GET", "/store")).deliveryFee : 0;
+    expect(r.quote).toMatchObject({ mrpTotal: 36000, discount: 9000, subtotal: 27000, gst: 2893, deliveryFee: fee, total: 27000 + fee });
+    expect(r.order).toBeNull();
+    expect(await stock(med.id)).toBe(10);
+    expect(await titles(cara)).toContain("Please confirm your order");
+
+    await cara.ok("POST", `/rx/${id}/changes`, { text: "Only 2 please" });
+    expect((await cara.ok("GET", `/rx/${id}`)).quote).toBeNull();
+    expect((await cara.call("POST", `/rx/${id}/confirm`, { paymentMethod: "COD", expectedTotal: r.quote.total })).status).toBe(409);
+    await pharma.ok("POST", `/admin/rx/${id}/approve`, approval({}, { quantity: 2 }));
+    r = await cara.ok("GET", `/rx/${id}`);
+    expect(r.quote.subtotal).toBe(18000);
+    expect((await cara.call("POST", `/rx/${id}/confirm`, { paymentMethod: "COD", expectedTotal: 1 })).status).toBe(409);
+
+    const done = await cara.ok("POST", `/rx/${id}/confirm`, { paymentMethod: "COD", expectedTotal: r.quote.total });
+    expect((await cara.ok("POST", `/rx/${id}/confirm`, { paymentMethod: "COD", expectedTotal: r.quote.total })).orderId).toBe(done.orderId);
+    expect(await stock(med.id)).toBe(8);
+    const o = await cara.ok("GET", `/orders/${done.orderId}`);
+    expect([o.status, o.total, o.items[0].quantity, !!o.invoice]).toEqual(["CONFIRMED", r.quote.total, 2, true]);
+    const pdf = await cara.call("GET", `/orders/${done.orderId}/invoice`);
+    expect([pdf.status, pdf.type, pdf.data.subarray(0, 4).toString()]).toEqual([200, "application/pdf", "%PDF"]);
+    expect((await dev.call("GET", `/orders/${done.orderId}/invoice`)).status).toBe(404);
+    expect((await admin.ok("GET", `/admin/invoices?q=${done.orderId}`)).total).toBe(1);
+    expect(await titles(cara)).toEqual(expect.arrayContaining([`Prescription ${code} approved`, `Order #${done.orderId} confirmed`, `Invoice ready for order #${done.orderId}`]));
+    expect(JSON.stringify((await cara.ok("GET", "/cart")).items.map((i: any) => [i.productId, i.quantity]))).toBe(cartBefore);
+
+    for (const status of ["PROCESSING", "PACKED", "OUT_FOR_DELIVERY", "DELIVERED"]) await admin.ok("POST", `/admin/orders/${done.orderId}/status`, { status });
+    expect((await cara.ok("GET", `/rx/${id}`)).order).toMatchObject({ status: "DELIVERED", paymentStatus: "PAID" });
+    expect((await cara.ok("GET", "/rx")).rows.find((x: any) => x.id === id).orderStatus).toBe("DELIVERED");
+  });
+
+  it("keeps a UPI prescription order unconfirmed until the payment is verified", async () => {
+    await admin.ok("PUT", "/admin/payment-settings", { codEnabled: true, upiEnabled: true, upiId: "store@okbank", upiName: "Store" });
+    const { id } = await submit(cara, caraAddress);
+    await pharma.ok("POST", `/admin/rx/${id}/approve`, approval({}, { quantity: 1 }));
+    const total = (await cara.ok("GET", `/rx/${id}`)).quote.total;
+    const { orderId } = await cara.ok("POST", `/rx/${id}/confirm`, { paymentMethod: "UPI", expectedTotal: total });
+    expect((await cara.ok("GET", `/orders/${orderId}`)).status).toBe("PENDING");
+    expect((await cara.call("GET", `/orders/${orderId}/invoice`)).status).toBe(404);
+    expect((await admin.call("POST", `/admin/orders/${orderId}/status`, { status: "CONFIRMED" })).status).toBe(409);
+    await cara.ok("POST", `/orders/${orderId}/payment`, { upiRef: "555566667777" });
+    await admin.ok("POST", `/admin/orders/${orderId}/payment`, { action: "APPROVE" });
+    await admin.ok("POST", `/admin/orders/${orderId}/status`, { status: "CONFIRMED" });
+    expect((await cara.call("GET", `/orders/${orderId}/invoice`)).status).toBe(200);
+    expect(await titles(cara)).toContain(`Invoice ready for order #${orderId}`);
+  });
+
+  it("does not confirm a quotation when the stock has gone", async () => {
+    const { id } = await submit(cara, caraAddress);
+    const left = await stock(med.id);
+    await pharma.ok("POST", `/admin/rx/${id}/approve`, approval({}, { quantity: left }));
+    const total = (await cara.ok("GET", `/rx/${id}`)).quote.total;
+    const batch = (await admin.ok("GET", "/admin/batches?q=Quoted")).rows.find((b: any) => b.productId === med.id);
+    await admin.ok("POST", `/admin/batches/${batch.id}/adjust`, { change: -1, reason: "Damaged" });
+    expect((await cara.call("POST", `/rx/${id}/confirm`, { paymentMethod: "COD", expectedTotal: total })).status).toBe(409);
+    expect((await cara.ok("GET", `/rx/${id}`)).status).toBe("QUOTED");
+    expect(await stock(med.id)).toBe(left - 1);
+  });
+});

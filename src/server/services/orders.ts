@@ -138,6 +138,8 @@ export async function changeStatus(orderId: number, status: string, actorId: num
       data: { status, paymentStatus, cancelReason: status === "CANCELLED" ? opts.note : o.cancelReason, events: { create: { status, note: opts.note ?? "" } } },
     });
     if (status === "CONFIRMED") await tx.invoice.upsert({ where: { orderId: o.id }, create: { orderId: o.id }, update: {} });
+    // Prescription orders also announce their invoice.
+    if (status === "CONFIRMED" && (await tx.rxRequest.count({ where: { orderId: o.id } }))) await notify(tx, o.userId, `Invoice ready for order #${o.id}`, "Download it from My Orders.");
     await notify(tx, o.userId, `Order #${o.id}: ${status.replaceAll("_", " ").toLowerCase()}`, opts.note || "Your order status has changed.");
     return updated;
   }, { timeout: 15000 });

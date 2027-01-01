@@ -5,6 +5,7 @@ import { List } from "@/components/admin/list";
 import { LocalDelivery } from "@/components/admin/local-delivery";
 import { Orders } from "@/components/admin/orders";
 import { Products } from "@/components/admin/products";
+import { PrescriptionRequests } from "@/components/admin/rx";
 import * as S from "@/components/admin/sections";
 import { useApp } from "@/components/ui";
 
@@ -17,7 +18,7 @@ const Suppliers = () => <List title="Suppliers" path="/admin/suppliers" addLabel
 const SECTIONS: Record<string, React.ReactNode> = {
   products: <Products />, categories: <Categories />, images: <S.Images />, "csv-import": <S.Import kind="csv" />, "excel-import": <S.Import kind="xlsx" />,
   "csv-export": <S.Export kind="csv" />, "excel-export": <S.Export kind="xlsx" />, barcode: <S.Barcode />, inventory: <S.Inventory />, batches: <S.Batches />, expiry: <S.Expiry />,
-  purchases: <S.Purchases />, suppliers: <Suppliers />, customers: <S.Customers />, orders: <Orders key="orders" />, prescriptions: <S.Prescriptions />, payments: <S.Payments />,
+  purchases: <S.Purchases />, suppliers: <Suppliers />, customers: <S.Customers />, orders: <Orders key="orders" />, prescriptions: <S.Prescriptions />, "prescription-requests": <PrescriptionRequests />, payments: <S.Payments />,
   invoices: <S.Invoices />, delivery: <Orders key="delivery" delivery />, "local-delivery": <LocalDelivery />, discounts: <S.Discounts />, reports: <S.Reports />, staff: <S.Staff />, branches: <S.Branches />,
   settings: <S.Settings key="store" />, "payment-settings": <S.Settings key="pay" payment />, notifications: <S.Notifications />, logs: <S.Logs />, profile: <S.Profile />,
 };

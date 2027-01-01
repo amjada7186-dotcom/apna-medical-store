@@ -156,7 +156,7 @@ for (const [device, viewport] of [["phone", { width: 360, height: 740 }], ["tabl
     const links = page.getByRole("navigation", { name: "Admin" }).getByRole("link");
     if (device !== "desktop") await page.getByRole("button", { name: "Menu" }).click();
     const paths = await links.evaluateAll((a) => a.map((x) => x.getAttribute("href")!));
-    expect(paths).toHaveLength(31);
+    expect(paths).toHaveLength(32); // includes Prescription Requests
     for (const path of paths) {
       await page.goto(path);
       await page.waitForLoadState("networkidle");
@@ -323,4 +323,83 @@ test("every inner page has one Back arrow; Home and Dashboard have none", async 
   await check("/admin", 0);
   const paths = await page.getByRole("navigation", { name: "Admin" }).locator("a").evaluateAll((a) => a.map((x) => x.getAttribute("href")!));
   for (const path of [...paths.filter((p) => p !== "/admin"), `/admin/products/${product}`]) await check(path, 1);
+});
+
+test("prescription upload, pharmacist approval, customer confirmation and invoice", async ({ browser }) => {
+  const admin = await (await browser.newContext()).newPage();
+  const pharma = await (await browser.newContext()).newPage();
+  const shop = await (await browser.newContext({ viewport: { width: 360, height: 780 } })).newPage();
+  for (const p of [admin, pharma, shop]) { p.on("pageerror", (e) => errors.push(e.message)); p.on("dialog", (d) => d.accept("Not readable")); }
+
+  await adminLogin(admin);
+  await admin.request.post("/api/admin/staff", { data: { name: "Browser Pharmacist", email: "bp@test.local", role: "PHARMACIST", password: "staff-password-1" } });
+  await admin.goto("/admin/prescription-requests");
+  await admin.getByText("Registered pharmacists").click();
+  await admin.getByLabel("Registration number").fill("UP-TEST-1");
+  await admin.getByLabel("State Pharmacy Council").fill("Test Council");
+  await admin.getByLabel("I have checked this registration and it is current").check();
+  await admin.getByRole("button", { name: "Save and verify" }).click();
+  await toast(admin, "Pharmacist verified");
+
+  await customerLogin(shop, "9555555555");
+  await shop.goto("/");
+  await shop.getByRole("link", { name: "अपना पर्चा अपलोड करें" }).click();
+  await expect(shop.getByRole("heading", { name: "Prescription Upload" })).toBeVisible();
+  await shop.getByRole("button", { name: "अपना पर्चा अपलोड करें" }).click();
+  await expect(shop.getByText("डॉक्टर का पर्चा फार्मासिस्ट को भेजें")).toBeVisible();
+  await shop.getByLabel("Full name *").fill("Rx Customer");
+  await shop.getByLabel("Mobile *").fill("9555555555");
+  await shop.getByLabel("House, street *").fill("2 Lane");
+  await shop.getByLabel("City *").fill("Bahraich");
+  await shop.getByLabel("State *").fill("UP");
+  await shop.getByLabel("Pincode *").fill("271801");
+  await shop.getByRole("button", { name: "Save address" }).click();
+  await shop.getByRole("radio", { name: /2 Lane/ }).check();
+  await shop.getByLabel("Patient name").fill("Test Patient");
+  await shop.getByLabel("Mobile number").fill("9555555555");
+  await shop.getByLabel(/Prescription pages/).setInputFiles({ name: "rx.png", mimeType: "image/png", buffer: PNG });
+  await shop.getByRole("button", { name: "Submit prescription" }).click();
+  const code = (await shop.getByTestId("rx-code").textContent())!;
+  await noOverflow(shop, "/prescriptions");
+
+  await pharma.goto("/admin/login");
+  await pharma.getByLabel("Email").fill("bp@test.local");
+  await pharma.getByLabel("Password").fill("staff-password-1");
+  await pharma.getByRole("button", { name: "Login" }).click();
+  await pharma.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Prescription Requests" }).click();
+  await expect(pharma.getByText("Registered pharmacists")).toHaveCount(0);
+  await pharma.getByRole("row", { name: new RegExp(code) }).getByRole("button", { name: "Open" }).click();
+  await expect(pharma.getByRole("img", { name: "Prescription page" })).toBeVisible();
+  await pharma.getByLabel("Doctor name").fill("Dr Browser");
+  await pharma.getByRole("button", { name: "Start review" }).click();
+  await toast(pharma, "Review started");
+  await expect(pharma.getByRole("button", { name: "Start review" })).toHaveCount(0);
+  await expect(pharma.getByLabel("Doctor name")).toHaveValue("Dr Browser"); // a refresh keeps what was typed
+  await pharma.getByLabel("Doctor registration number").fill("MCI-1");
+  await pharma.getByLabel("Prescription date").fill(new Date(Date.now() + 5.5 * 36e5).toISOString().slice(0, 10));
+  await pharma.getByLabel("Search medicines").fill("Browser Test Balm");
+  await pharma.getByRole("button", { name: "Find" }).click();
+  await pharma.getByRole("row", { name: /Browser Test Balm/ }).getByRole("button", { name: "Add" }).click();
+  await pharma.getByLabel("Strength").fill("10 g");
+  await pharma.getByLabel("Dosage form").fill("Balm");
+  await pharma.getByLabel("Drug schedule").selectOption("NONE");
+  for (const t of [/genuine, complete/, /no Schedule H1/, /store's district/]) await pharma.getByLabel(t).check();
+  await pharma.getByRole("button", { name: "Approve and send quotation" }).click();
+  await toast(pharma, "Approved");
+
+  await shop.getByRole("link", { name: "Track this request" }).click();
+  await expect(shop.getByTestId("rx-status")).toHaveText("Approved, waiting for your confirmation");
+  await expect(shop.getByTestId("grand-total")).toBeVisible();
+  await expect(shop.getByRole("button", { name: "Request Changes" })).toBeVisible();
+  await expect(shop.getByRole("link", { name: "Contact Pharmacist" })).toBeVisible();
+  await noOverflow(shop, "prescription request");
+  await shop.screenshot({ path: "test-results/rx-quote-phone.png", fullPage: true });
+  await shop.getByRole("button", { name: "Confirm Order" }).click();
+  await expect(shop.getByTestId("rx-status")).toHaveText("Order Confirmed");
+  const [download] = await Promise.all([shop.waitForEvent("download"), shop.getByRole("link", { name: "Download Invoice" }).click()]);
+  expect(download.suggestedFilename()).toMatch(/^invoice-\d+\.pdf$/);
+
+  await shop.goto("/orders");
+  await expect(shop.getByRole("region", { name: "Prescription History" }).getByRole("cell", { name: code })).toBeVisible();
+  await noOverflow(shop, "/orders");
 });

@@ -301,3 +301,54 @@ model Setting {
   id   Int  @id
   data Json
 }
+
+// Prescription orders: upload, pharmacist review, quotation, customer confirmation.
+model PharmacistProfile {
+  userId       Int      @id
+  regNo        String   @unique
+  council      String
+  verifiedById Int
+  verifiedAt   DateTime @default(now())
+}
+
+model RxRequest {
+  id          Int             @id @default(autoincrement())
+  userId      Int
+  patientName String
+  mobile      String
+  address     Json
+  notes       String          @default("")
+  status      String          @default("SUBMITTED")
+  quote       Json?
+  reason      String          @default("")
+  orderId     Int?            @unique
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  files       RxRequestFile[]
+  messages    RxMessage[]
+
+  @@index([userId])
+  @@index([status])
+}
+
+model RxRequestFile {
+  id        Int       @id @default(autoincrement())
+  requestId Int
+  request   RxRequest @relation(fields: [requestId], references: [id])
+  fileId    Int
+  sha256    String
+
+  @@index([requestId])
+  @@index([sha256])
+}
+
+model RxMessage {
+  id           Int       @id @default(autoincrement())
+  requestId    Int
+  request      RxRequest @relation(fields: [requestId], references: [id])
+  fromPharmacy Boolean
+  text         String
+  createdAt    DateTime  @default(now())
+
+  @@index([requestId])
+}

@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Customer } from "@/components/account";
+import { RxHistory } from "@/components/rx";
 import { date, label, money, Pager, State, Table, Title, useLoad } from "@/components/ui";
 
 function Orders() {
@@ -17,4 +18,4 @@ function Orders() {
     )}</State>
   );
 }
-export default function Page() { return <><Title>My Orders</Title><Customer><Orders /></Customer></>; }
+export default function Page() { return <><Title>My Orders</Title><Customer><Orders /><RxHistory /></Customer></>; }

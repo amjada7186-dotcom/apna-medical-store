@@ -14,6 +14,7 @@ export default function Home() {
         <div className="mt-4 flex flex-wrap gap-2">
           <Link href="/medicines" className="rounded-lg bg-white px-4 py-2 font-semibold text-blue-700">Shop medicines</Link>
           <Link href="/prescriptions" className="rounded-lg border border-white px-4 py-2 font-semibold">Upload prescription</Link>
+          <Link href="/prescriptions" className="self-center rounded-lg bg-white/15 px-3 py-1.5 text-sm font-semibold">अपना पर्चा अपलोड करें</Link>
         </div>
       </section>
       <div className="mt-6">
