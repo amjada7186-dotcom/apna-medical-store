@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { MENU } from "@/components/admin/menu";
+import { BackButton } from "@/components/nav";
 import { api, useApp } from "@/components/ui";
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -29,7 +30,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         </nav>
         <p className="mt-3 text-xs text-slate-500">{user.name} · {user.role}</p>
       </aside>
-      <main className="min-w-0 flex-1 p-4">{children}</main>
+      <main className="min-w-0 flex-1 p-4">
+        {path !== "/admin" && <BackButton home="/admin" />}
+        {children}
+      </main>
     </div>
   );
 }

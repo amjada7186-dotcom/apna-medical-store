@@ -1,7 +1,7 @@
 "use client";
 import { useParams } from "next/navigation";
 import { useState } from "react";
-import { AddToCart, ProductImage, useRequireLogin } from "@/components/shop";
+import { AddToCart, BuyNow, ProductImage, useRequireLogin } from "@/components/shop";
 import { api, Button, money, State, useApp, useLoad } from "@/components/ui";
 
 export default function Product() {
@@ -29,6 +29,7 @@ export default function Product() {
           <div className="flex flex-wrap items-center gap-2">
             {p.stock > 0 && p.onlineSale && <label className="text-sm">Qty <select aria-label="Quantity" className="!w-20" value={qty} onChange={(e) => setQty(Number(e.target.value))}>{Array.from({ length: Math.min(10, p.stock) }, (_, i) => <option key={i}>{i + 1}</option>)}</select></label>}
             <AddToCart p={p} quantity={qty} />
+            <BuyNow p={p} quantity={qty} />
             <Button className="btn-alt" onClick={async () => { if (!login()) return; await api("/wishlist", "PUT", { productId: p.id, saved: true }); toast("Saved to wishlist"); }}>♡ Wishlist</Button>
           </div>
         </div>

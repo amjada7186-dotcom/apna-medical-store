@@ -17,9 +17,9 @@ async function adminLogin(page: Page) {
   await page.getByRole("button", { name: "Login" }).click();
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
 }
-async function customerLogin(page: Page) {
+async function customerLogin(page: Page, phone = "9111111111") {
   await page.goto("/login");
-  await page.getByLabel("Mobile number").fill("9111111111");
+  await page.getByLabel("Mobile number").fill(phone);
   await page.getByRole("button", { name: "Send OTP" }).click();
   await page.getByLabel(/OTP sent to/).fill((await page.getByTestId("dev-otp").textContent())!);
   await page.getByRole("button", { name: "Verify and login" }).click();
@@ -229,4 +229,72 @@ test("admin turns on Local Fast Delivery and a customer chooses it at checkout",
   await admin.getByLabel("Offer Local Fast Delivery").uncheck();
   await admin.getByRole("button", { name: "Save local delivery" }).click();
   await toast(admin, "Saved");
+});
+
+test("Back arrow, Buy Now, cart count and notification dot", async ({ browser }) => {
+  const shop = await (await browser.newContext({ viewport: { width: 360, height: 740 } })).newPage();
+  const admin = await (await browser.newContext()).newPage();
+  for (const p of [shop, admin]) p.on("pageerror", (e) => errors.push(e.message));
+  const back = shop.getByRole("button", { name: "Back" });
+  const count = shop.getByTestId("cart-count"), dot = shop.getByTestId("unread-dot");
+  const main = shop.getByRole("navigation", { name: "Main" });
+
+  await shop.goto("/");
+  await expect(back).toHaveCount(0); // not on the homepage
+  await shop.goto("/medicines?q=balm"); // opened directly: Back goes home, not off the site
+  await back.click();
+  await expect(shop).toHaveURL(/\/$/);
+
+  await shop.goto("/admin/login");
+  await shop.getByRole("link", { name: "Back" }).click();
+  await expect(shop).toHaveURL(/\/$/);
+
+  await customerLogin(shop, "9333333333");
+  await expect(count).toHaveCount(0);
+  await main.getByRole("link", { name: "All Medicines" }).click();
+  await shop.getByLabel("Search medicines").fill("balm");
+  await shop.getByRole("button", { name: "Search" }).click();
+  const card = shop.getByTestId("product-card").first();
+  await card.getByRole("button", { name: "Add to cart" }).click();
+  await expect(count).toHaveText("1");
+
+  // Buy Now on a card opens checkout without adding the product twice or placing an order.
+  await card.getByRole("button", { name: "Buy Now" }).click();
+  await expect(shop).toHaveURL(/\/checkout$/);
+  await expect(count).toHaveText("1");
+  await shop.goBack(); // the browser and Android back action
+  await expect(shop).toHaveURL(/\/medicines\?q=balm/);
+
+  // On the product page, Buy Now uses the chosen quantity.
+  await card.getByRole("heading").click();
+  await shop.getByLabel("Quantity").selectOption("2");
+  await shop.getByRole("button", { name: "Buy Now" }).click();
+  await expect(shop).toHaveURL(/\/checkout$/);
+  await expect(count).toHaveText("2");
+  await back.click();
+  await expect(shop).toHaveURL(/\/product\/\d+$/);
+  await shop.reload();
+  await expect(count).toHaveText("2");
+  expect((await (await shop.request.get("/api/orders")).json()).total).toBe(0); // no order was created
+
+  await main.getByRole("link", { name: "Cart" }).click();
+  await shop.getByRole("button", { name: "Remove" }).click();
+  await expect(count).toHaveCount(0);
+
+  await adminLogin(admin);
+  await expect(admin.getByRole("button", { name: "Back" })).toHaveCount(0); // not on the dashboard
+  await admin.goto("/admin/notifications");
+  await admin.getByLabel("Title *").fill("Store update");
+  await admin.getByLabel("Message *").fill("We are open today.");
+  await admin.getByRole("button", { name: "Send", exact: true }).click();
+  await toast(admin, "Notification sent");
+  await admin.getByRole("button", { name: "Back" }).click();
+  await expect(admin).toHaveURL(/\/admin$/);
+
+  await shop.goto("/profile");
+  await expect(dot).toBeVisible();
+  await noOverflow(shop, "/profile");
+  await main.getByRole("link", { name: /Notifications/ }).click();
+  await shop.getByRole("button", { name: "Mark all as read" }).click();
+  await expect(dot).toHaveCount(0);
 });

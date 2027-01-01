@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { BackButton, useBadges } from "@/components/nav";
 import { api, useApp, useLoad } from "@/components/ui";
 
 const MAIN = [["/", "Home"], ["/categories", "Categories"], ["/medicines", "All Medicines"], ["/cart", "Cart"], ["/wishlist", "Wishlist"], ["/prescriptions", "Upload Prescription"], ["/orders", "My Orders"], ["/profile", "My Profile"], ["/addresses", "My Addresses"], ["/notifications", "Notifications"]];
@@ -10,6 +11,7 @@ export default function ShopLayout({ children }: { children: React.ReactNode }) 
   const { user, reload, toast } = useApp();
   const path = usePathname(), router = useRouter();
   const store = useLoad("/store").data;
+  const badges = useBadges(user?.role === "CUSTOMER" ? user.id : undefined, path);
   return (
     <div className="flex min-h-screen flex-col">
       <header className="bg-blue-700 text-white">
@@ -28,10 +30,17 @@ export default function ShopLayout({ children }: { children: React.ReactNode }) 
       </header>
       <nav aria-label="Main" className="border-b bg-white">
         <div className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-2 py-2 text-sm">
-          {MAIN.map(([href, text]) => <Link key={href} href={href} className={`whitespace-nowrap rounded-lg px-3 py-1.5 ${path === href ? "bg-blue-100 font-semibold text-blue-800" : "hover:bg-slate-100"}`}>{text}</Link>)}
+          {MAIN.map(([href, text]) => <Link key={href} href={href} className={`whitespace-nowrap rounded-lg px-3 py-1.5 ${path === href ? "bg-blue-100 font-semibold text-blue-800" : "hover:bg-slate-100"}`}>
+            {text}
+            {href === "/cart" && badges.cart > 0 && <span data-testid="cart-count" className="ml-1 inline-block min-w-5 rounded-full bg-red-600 px-1.5 text-center text-xs font-bold leading-5 text-white">{badges.cart > 99 ? "99+" : badges.cart}</span>}
+            {href === "/notifications" && badges.unread && <span data-testid="unread-dot" role="img" aria-label="unread" className="ml-1 inline-block size-2.5 rounded-full bg-red-600 align-top" />}
+          </Link>)}
         </div>
       </nav>
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5">{children}</main>
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-5">
+        {path !== "/" && path !== "/login" && <BackButton home="/" />} {/* the login screen has its own */}
+        {children}
+      </main>
       <footer className="border-t bg-white px-4 py-5 text-sm">
         <div className="mx-auto flex max-w-6xl flex-wrap gap-4">{FOOT.map(([href, text]) => <Link key={href} href={href} className="text-blue-700">{text}</Link>)}</div>
         {store?.drugLicence && <p className="mx-auto mt-2 max-w-6xl text-slate-500">Drug Licence: {store.drugLicence} · Pharmacist: {store.pharmacistName} {store.pharmacistRegNo}</p>}

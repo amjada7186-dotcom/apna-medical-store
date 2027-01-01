@@ -9,6 +9,7 @@ export async function api<T = any>(path: string, method = "GET", body?: unknown)
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error ?? "Request failed");
+  if (method !== "GET") window.dispatchEvent(new Event("ams:changed")); // lets the cart count and notification dot refresh
   return data as T;
 }
 
