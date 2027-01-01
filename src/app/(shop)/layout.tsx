@@ -21,7 +21,14 @@ export default function ShopLayout({ children }: { children: React.ReactNode }) 
             <input name="q" aria-label="Search medicines" placeholder="Search medicines" className="!text-slate-900" />
             <button className="rounded-lg bg-white px-3 text-sm font-semibold text-blue-700">Search</button>
           </form>
-          <span className="ml-auto sm:ml-0">
+          <span className="ml-auto flex items-center gap-2 sm:ml-0">
+            <Link href="/notifications" className="flex flex-col items-center text-[10px] leading-tight">
+              <span className="relative">
+                <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 9H3c0-1 3-2 3-9" /><path d="M10 21a2 2 0 0 0 4 0" /></svg>
+                {badges.unread && <span data-testid="bell-dot" role="img" aria-label="unread" className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-red-600 ring-2 ring-blue-700" />}
+              </span>
+              Notifications
+            </Link>
             {user?.role === "CUSTOMER"
               ? <button onClick={async () => { await api("/auth/logout", "POST"); await reload(); toast("Logged out"); router.push("/"); }}>Logout</button>
               : <Link href="/login">Login</Link>}

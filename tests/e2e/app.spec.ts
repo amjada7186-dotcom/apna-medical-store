@@ -258,9 +258,10 @@ test("Back arrow, Buy Now, cart count and notification dot", async ({ browser })
   await card.getByRole("button", { name: "Add to cart" }).click();
   await expect(count).toHaveText("1");
 
-  // Buy Now on a card opens checkout without adding the product twice or placing an order.
+  // Buy Now opens checkout for that product only; the cart is not changed and no order is created.
   await card.getByRole("button", { name: "Buy Now" }).click();
-  await expect(shop).toHaveURL(/\/checkout$/);
+  await expect(shop).toHaveURL(/\/checkout\?buy=\d+&qty=1$/);
+  await expect(shop.locator("main")).toContainText("Browser Test Balm × 1");
   await expect(count).toHaveText("1");
   await shop.goBack(); // the browser and Android back action
   await expect(shop).toHaveURL(/\/medicines\?q=balm/);
@@ -269,13 +270,13 @@ test("Back arrow, Buy Now, cart count and notification dot", async ({ browser })
   await card.getByRole("heading").click();
   await shop.getByLabel("Quantity").selectOption("2");
   await shop.getByRole("button", { name: "Buy Now" }).click();
-  await expect(shop).toHaveURL(/\/checkout$/);
-  await expect(count).toHaveText("2");
+  await expect(shop.locator("main")).toContainText("Browser Test Balm × 2");
+  await expect(count).toHaveText("1");
+  expect((await (await shop.request.get("/api/orders")).json()).total).toBe(0);
   await back.click();
   await expect(shop).toHaveURL(/\/product\/\d+$/);
   await shop.reload();
-  await expect(count).toHaveText("2");
-  expect((await (await shop.request.get("/api/orders")).json()).total).toBe(0); // no order was created
+  await expect(count).toHaveText("1");
 
   await main.getByRole("link", { name: "Cart" }).click();
   await shop.getByRole("button", { name: "Remove" }).click();
@@ -292,9 +293,34 @@ test("Back arrow, Buy Now, cart count and notification dot", async ({ browser })
   await expect(admin).toHaveURL(/\/admin$/);
 
   await shop.goto("/profile");
+  const bell = shop.locator("header").getByRole("link", { name: /Notifications/ });
+  await expect(shop.getByTestId("bell-dot")).toBeVisible();
+  await expect(bell).toBeInViewport();
   await expect(dot).toBeVisible();
   await noOverflow(shop, "/profile");
-  await main.getByRole("link", { name: /Notifications/ }).click();
+  await bell.click();
   await shop.getByRole("button", { name: "Mark all as read" }).click();
+  await expect(shop.getByTestId("bell-dot")).toHaveCount(0);
   await expect(dot).toHaveCount(0);
+});
+
+test("every inner page has one Back arrow; Home and Dashboard have none", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const check = async (path: string, expected: number) => {
+    await page.goto(path);
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator("main").getByRole(path === "/admin/login" ? "link" : "button", { name: "Back" }), path).toHaveCount(expected);
+  };
+  await customerLogin(page, "9666666666");
+  const product = (await (await page.request.get("/api/products?q=balm")).json()).rows[0].id;
+  const address = await (await page.request.post("/api/addresses", { data: { name: "Back test", phone: "9666666666", line1: "3 Lane", city: "Bahraich", state: "UP", pincode: "271801" } })).json();
+  const orderId = (await (await page.request.post("/api/orders", { data: { addressId: address.id, paymentMethod: "COD", idempotencyKey: "back-arrow-test", buyNow: { productId: product, quantity: 1 } } })).json()).id;
+  expect(orderId).toBeTruthy();
+  await check("/", 0);
+  for (const path of ["/categories", "/medicines", `/product/${product}`, "/cart", "/wishlist", "/prescriptions", "/checkout", `/checkout?buy=${product}&qty=1`, "/orders", `/orders/${orderId}`, "/profile", "/addresses", "/notifications", "/help", "/about", "/contact", "/privacy", "/terms", "/login", "/admin/login"])
+    await check(path, 1);
+  await adminLogin(page);
+  await check("/admin", 0);
+  const paths = await page.getByRole("navigation", { name: "Admin" }).locator("a").evaluateAll((a) => a.map((x) => x.getAttribute("href")!));
+  for (const path of [...paths.filter((p) => p !== "/admin"), `/admin/products/${product}`]) await check(path, 1);
 });

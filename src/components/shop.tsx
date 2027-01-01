@@ -28,18 +28,12 @@ export function AddToCart({ p, quantity = 1 }: { p: { id: number; stock: number;
   return <Button onClick={async () => { if (!login()) return; await api("/cart", "PUT", { productId: p.id, quantity }); toast("Added to cart"); }}>Add to cart</Button>;
 }
 
-/** Puts the product in the cart without lowering or doubling its quantity, then opens checkout. No order is created here. */
+/** Opens checkout for this product only. The cart is not touched and no order is created here. */
 export function BuyNow({ p, quantity = 1 }: { p: { id: number; stock: number; onlineSale: boolean }; quantity?: number }) {
   const login = useRequireLogin();
   const router = useRouter();
   if (!p.onlineSale || !p.stock) return null;
-  return <Button className="btn-alt" onClick={async () => {
-    if (!login()) return;
-    const cart = await api("/cart");
-    const inCart: number = cart.items.find((i: any) => i.productId === p.id)?.quantity ?? 0;
-    if (inCart < quantity) await api("/cart", "PUT", { productId: p.id, quantity });
-    router.push("/checkout");
-  }}>Buy Now</Button>;
+  return <button type="button" className="btn-alt" onClick={() => { if (login()) router.push(`/checkout?buy=${p.id}&qty=${quantity}`); }}>Buy Now</button>;
 }
 
 export function ProductCard({ p }: { p: any }) {

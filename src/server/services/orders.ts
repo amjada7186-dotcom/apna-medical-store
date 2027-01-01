@@ -18,9 +18,12 @@ export async function couponDiscount(code: string, subtotal: number, tx: Tx = db
   return Math.min(subtotal, c.type === "PERCENT" ? Math.floor((subtotal * c.value) / 100) : c.value);
 }
 
+type BuyNow = { productId: number; quantity: number };
+
 /** Server-side price calculation shared by the cart preview and order placement. */
-export async function quote(userId: number, couponCode?: string | null, tx: Tx = db) {
-  const cart = await tx.cartItem.findMany({ where: { userId }, orderBy: { productId: "asc" } });
+export async function quote(userId: number, couponCode?: string | null, tx: Tx = db, buyNow?: BuyNow) {
+  // "Buy Now" prices just the chosen product and leaves the saved cart alone.
+  const cart = buyNow ? [buyNow] : await tx.cartItem.findMany({ where: { userId }, orderBy: { productId: "asc" } });
   const products = await tx.product.findMany({ where: { id: { in: cart.map((c) => c.productId) } }, include: { images: { orderBy: { position: "asc" }, take: 1 } } });
   const items = cart.map((c) => ({ ...c, product: products.find((p) => p.id === c.productId)! })).filter((i) => i.product);
   const subtotal = items.reduce((s, i) => s + i.product.price * i.quantity, 0);
@@ -30,7 +33,7 @@ export async function quote(userId: number, couponCode?: string | null, tx: Tx =
   return { items, subtotal, discount, deliveryFee, total: subtotal - discount + deliveryFee };
 }
 
-type PlaceInput = { addressId: number; paymentMethod: "COD" | "UPI"; couponCode?: string; prescriptionId?: number; idempotencyKey: string; delivery?: "PIN" | "LOCAL"; location?: Point };
+type PlaceInput = { addressId: number; paymentMethod: "COD" | "UPI"; couponCode?: string; prescriptionId?: number; idempotencyKey: string; delivery?: "PIN" | "LOCAL"; location?: Point; buyNow?: BuyNow };
 
 export async function placeOrder(userId: number, input: PlaceInput) {
   const s = await getSettings();
@@ -57,7 +60,7 @@ export async function placeOrder(userId: number, input: PlaceInput) {
       if (pins.length && !pins.includes(address!.pincode)) fail(400, "We do not deliver to this pincode yet");
     }
 
-    const q = await quote(userId, input.couponCode, tx);
+    const q = await quote(userId, input.couponCode, tx, input.buyNow);
     if (!q.items.length) fail(400, "Your cart is empty");
 
     if (q.items.some((i) => i.product.requiresRx)) {
@@ -97,7 +100,7 @@ export async function placeOrder(userId: number, input: PlaceInput) {
       },
     });
     for (const l of lines) for (const a of l.allocations) await moveStock(tx, a.batchId, -a.qty, "SALE", `order:${order.id}`, userId);
-    await tx.cartItem.deleteMany({ where: { userId } });
+    if (!input.buyNow) await tx.cartItem.deleteMany({ where: { userId } });
     await notify(tx, userId, `Order #${order.id} placed`, "We will confirm it shortly.");
     return order;
   }, { timeout: 15000 });

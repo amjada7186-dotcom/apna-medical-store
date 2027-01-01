@@ -376,6 +376,33 @@ describe("local fast delivery", () => {
   });
 });
 
+describe("buy now", () => {
+  const cartOf = async () => (await alice.ok("GET", "/cart")).items.map((i: any) => [i.productId, i.quantity]);
+  it("orders only the chosen product and leaves the cart as it was", async () => {
+    const other = await makeProduct("BN-CART", {}, 5), chosen = await makeProduct("BN-ONE", { price: 20000, mrp: 20000 }, 5);
+    await alice.ok("PUT", "/cart", { productId: other.id, quantity: 2 });
+    const before = await cartOf();
+
+    const preview = await alice.ok("GET", `/buy-now?productId=${chosen.id}&quantity=2`);
+    expect(preview.items.map((i: any) => [i.productId, i.quantity])).toEqual([[chosen.id, 2]]);
+    expect(preview.subtotal).toBe(40000);
+
+    const placed = await order(alice, aliceAddress, { buyNow: { productId: chosen.id, quantity: 2 } });
+    expect(placed.status).toBe(200);
+    const saved = await alice.ok("GET", `/orders/${placed.data.id}`);
+    expect(saved.items.map((i: any) => [i.productId, i.quantity])).toEqual([[chosen.id, 2]]);
+    expect([saved.total, saved.deliveryFee]).toEqual([preview.total, preview.deliveryFee]);
+    expect(await cartOf()).toEqual(before);
+    expect(await stock(chosen.id)).toBe(3);
+    expect(await stock(other.id)).toBe(5);
+
+    expect((await order(alice, aliceAddress, { buyNow: { productId: chosen.id, quantity: 4 } })).status).toBe(409); // only 3 left
+    expect((await order(alice, aliceAddress, { buyNow: { productId: chosen.id, quantity: 0 } })).status).toBe(400);
+    expect(await cartOf()).toEqual(before);
+    await alice.ok("PUT", "/cart", { productId: other.id, quantity: 0 });
+  });
+});
+
 describe("remaining screens' endpoints", () => {
   it("wishlist, address edit/delete, profile", async () => {
     await alice.ok("PUT", "/wishlist", { productId: syrup.id, saved: true });

@@ -58,12 +58,15 @@ route("POST", "/tickets", "public", async (c) => {
 });
 
 /* Cart and wishlist */
-const cartView = async (userId: number, coupon?: string | null) => {
-  const q = await quote(userId, coupon);
+const oneProduct = z.object({ productId: id, quantity: z.number().int().min(1).max(100) });
+const cartView = async (userId: number, coupon?: string | null, buyNow?: z.infer<typeof oneProduct>) => {
+  const q = await quote(userId, coupon, undefined, buyNow);
   const stock = await stockFor(q.items.map((i) => i.productId));
   return { ...q, items: q.items.map((i) => ({ ...i, stock: stock.get(i.productId) ?? 0 })) };
 };
 route("GET", "/cart", "user", (c) => cartView(c.user.id, c.query.get("coupon")));
+route("GET", "/buy-now", "user", (c) => cartView(c.user.id, c.query.get("coupon"),
+  parse(oneProduct, { productId: Number(c.query.get("productId")), quantity: Number(c.query.get("quantity")) })));
 route("PUT", "/cart", "user", async (c) => {
   const v = parse(z.object({ productId: id, quantity: z.number().int().min(0).max(100) }), await c.json());
   const key = { userId: c.user.id, productId: v.productId };
@@ -114,7 +117,7 @@ route("POST", "/orders", "user", async (c) => {
   const v = parse(z.object({
     addressId: id, paymentMethod: z.enum(["COD", "UPI"]), couponCode: text(30).optional(),
     prescriptionId: id.optional(), idempotencyKey: z.string().min(8).max(80),
-    delivery: z.enum(["PIN", "LOCAL"]).optional(), location: location.optional(),
+    delivery: z.enum(["PIN", "LOCAL"]).optional(), location: location.optional(), buyNow: oneProduct.optional(),
   }), await c.json());
   return placeOrder(c.user.id, v);
 });

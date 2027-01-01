@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
 import { ADDRESS_FIELDS, Customer } from "@/components/account";
 import { DeliveryOption, useLocalDelivery } from "@/components/local-delivery";
@@ -12,14 +12,17 @@ function Checkout() {
   const [address, setAddress] = useState<number>();
   const [pay, setPay] = useState("COD");
   const [rx, setRx] = useState<number>();
-  const cart = useLoad(`/cart${code ? `?coupon=${encodeURIComponent(code)}` : ""}`);
+  const params = useSearchParams();
+  const buyNow = params.get("buy") ? { productId: Number(params.get("buy")), quantity: Number(params.get("qty")) || 1 } : undefined;
+  const coupon = code ? `coupon=${encodeURIComponent(code)}` : "";
+  const cart = useLoad(buyNow ? `/buy-now?productId=${buyNow.productId}&quantity=${buyNow.quantity}&${coupon}` : `/cart${coupon && `?${coupon}`}`);
   const addresses = useLoad("/addresses");
   const prescriptions = useLoad("/prescriptions");
   const store = useLoad("/store").data;
   const local = useLocalDelivery(address);
   const key = useRef(crypto.randomUUID()); // the same key on retry can never create a second order
   return (
-    <State load={cart.error ? { ...cart, error: undefined, data: cart.data } : cart}>{(c) => !c.items.length ? <p className="card">Your cart is empty.</p> : (
+    <State load={cart.error ? { ...cart, error: undefined, data: cart.data } : cart}>{(c) => !c.items.length ? <p className="card">{buyNow ? "This product is not available." : "Your cart is empty."}</p> : (
       <div className="space-y-4">
         <section className="card">
           <h2 className="mb-2 font-semibold">1. Delivery address</h2>
@@ -53,7 +56,7 @@ function Checkout() {
           <p className="flex justify-between">Delivery <span>{money(c.deliveryFee)}</span></p>
           <p className="flex justify-between text-lg font-bold">Total <span>{money(c.total)}</span></p>
           <Button className="btn w-full" disabled={!address || !!cart.error || local.checking} onClick={async () => {
-            const o = await api("/orders", "POST", { addressId: address, paymentMethod: pay, couponCode: code || undefined, prescriptionId: rx, idempotencyKey: key.current, ...local.order });
+            const o = await api("/orders", "POST", { addressId: address, paymentMethod: pay, couponCode: code || undefined, prescriptionId: rx, idempotencyKey: key.current, buyNow, ...local.order });
             router.push(`/orders/${o.id}`);
           }}>Place order</Button>
           {!address && <p className="text-sm text-slate-500">Select a delivery address to continue.</p>}
