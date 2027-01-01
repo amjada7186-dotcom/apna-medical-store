@@ -1,6 +1,7 @@
 import { db, type Tx } from "../db";
 import { fail } from "../http";
 import { defaultBranch, moveStock, today } from "./inventory";
+import { checkLocal, type Point } from "./local-delivery";
 import { getSettings } from "./settings";
 
 export const FLOW = ["PENDING", "CONFIRMED", "PROCESSING", "PACKED", "OUT_FOR_DELIVERY", "DELIVERED"];
@@ -29,7 +30,7 @@ export async function quote(userId: number, couponCode?: string | null, tx: Tx =
   return { items, subtotal, discount, deliveryFee, total: subtotal - discount + deliveryFee };
 }
 
-type PlaceInput = { addressId: number; paymentMethod: "COD" | "UPI"; couponCode?: string; prescriptionId?: number; idempotencyKey: string };
+type PlaceInput = { addressId: number; paymentMethod: "COD" | "UPI"; couponCode?: string; prescriptionId?: number; idempotencyKey: string; delivery?: "PIN" | "LOCAL"; location?: Point };
 
 export async function placeOrder(userId: number, input: PlaceInput) {
   const s = await getSettings();
@@ -45,8 +46,16 @@ export async function placeOrder(userId: number, input: PlaceInput) {
 
     const address = await tx.address.findFirst({ where: { id: input.addressId, userId } });
     if (!address) fail(400, "Choose a delivery address");
-    const pins = s.deliveryPincodes.split(/[\s,]+/).filter(Boolean);
-    if (pins.length && !pins.includes(address!.pincode)) fail(400, "We do not deliver to this pincode yet");
+    let localDelivery: { method: "LOCAL_FAST"; distanceKm: number; minMinutes: number; maxMinutes: number } | undefined;
+    if (input.delivery === "LOCAL") {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(3, 0)`; // keeps the busy limit exact
+      const check = await checkLocal(address!.pincode, input.location, s.deliveryPincodes, tx);
+      if (!check.available) return fail(409, check.reason);
+      localDelivery = { method: "LOCAL_FAST", distanceKm: check.distanceKm, minMinutes: check.minMinutes, maxMinutes: check.maxMinutes };
+    } else {
+      const pins = s.deliveryPincodes.split(/[\s,]+/).filter(Boolean);
+      if (pins.length && !pins.includes(address!.pincode)) fail(400, "We do not deliver to this pincode yet");
+    }
 
     const q = await quote(userId, input.couponCode, tx);
     if (!q.items.length) fail(400, "Your cart is empty");
@@ -82,7 +91,7 @@ export async function placeOrder(userId: number, input: PlaceInput) {
       data: {
         userId, idempotencyKey: input.idempotencyKey, paymentMethod: input.paymentMethod,
         subtotal: q.subtotal, discount: q.discount, deliveryFee: q.deliveryFee, total: q.total,
-        couponCode: q.discount ? input.couponCode!.toUpperCase() : null, address: snapshot,
+        couponCode: q.discount ? input.couponCode!.toUpperCase() : null, address: localDelivery ? { ...snapshot, localDelivery } : snapshot,
         prescriptionId: q.items.some((i) => i.product.requiresRx) ? input.prescriptionId : null,
         items: { create: lines }, events: { create: { status: "PENDING", note: "Order placed" } },
       },

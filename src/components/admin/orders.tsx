@@ -1,12 +1,13 @@
 "use client";
 import { useState } from "react";
+import { LocalBadge } from "../local-delivery";
 import { api, Button, date, Form, label, money, State, useApp, useLoad } from "../ui";
 import { Filter, List } from "./list";
 
 const STATUSES = ["PENDING", "CONFIRMED", "PROCESSING", "PACKED", "OUT_FOR_DELIVERY", "DELIVERED", "RETURN_REQUESTED", "RETURNED", "CANCELLED"];
 const ACTION: Record<string, string> = { CONFIRMED: "Confirm", PROCESSING: "Process", PACKED: "Mark packed", OUT_FOR_DELIVERY: "Send out for delivery", DELIVERED: "Complete delivery", CANCELLED: "Cancel order", RETURNED: "Accept return" };
 
-function Detail({ id, onClose, onChange }: { id: number; onClose: () => void; onChange: () => Promise<void> }) {
+export function Detail({ id, onClose, onChange }: { id: number; onClose: () => void; onChange: () => Promise<void> }) {
   const load = useLoad(`/admin/orders/${id}`);
   const { user } = useApp();
   const change = async (status: string, extra: object = {}) => { await api(`/admin/orders/${id}/status`, "POST", { status, ...extra }); await load.reload(); await onChange(); };
@@ -24,6 +25,7 @@ function Detail({ id, onClose, onChange }: { id: number; onClose: () => void; on
             </div>
           </div>
           <p className="text-sm">{o.user.name || "Customer"} · {o.user.phone}<br />{a.name}, {a.phone}, {[a.line1, a.line2, a.city, a.state, a.pincode].filter(Boolean).join(", ")}</p>
+          <LocalBadge address={a} />
           <ul className="text-sm">{o.items.map((i: any) => <li key={i.id}>{i.name} × {i.quantity} = {money(i.price * i.quantity)} <span className="text-slate-500">({i.allocations.map((x: any) => `batch ${x.batchNo} ×${x.qty}`).join(", ")})</span></li>)}</ul>
           <p><b>{money(o.total)}</b> · {o.paymentMethod} · {label(o.paymentStatus)}{o.upiRef && ` · UTR ${o.upiRef}`}</p>
           {o.prescription && <p className="text-sm">Prescription #{o.prescription.id}: {label(o.prescription.status)} {user!.permissions.includes("prescriptions") && <a className="text-blue-700" target="_blank" href={`/api/files/${o.prescription.fileId}`}>View file</a>}</p>}

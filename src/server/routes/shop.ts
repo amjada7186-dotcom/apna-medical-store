@@ -4,6 +4,7 @@ import { can, isStaff } from "../auth";
 import { db, Prisma } from "../db";
 import { fail, id, page, parse, phone, required, text } from "../http";
 import { route } from "../router";
+import { location } from "./local-delivery";
 import { saveFile, uploaded } from "../services/files";
 import { defaultBranch, stockFor, today } from "../services/inventory";
 import { invoicePdf } from "../services/invoice";
@@ -113,6 +114,7 @@ route("POST", "/orders", "user", async (c) => {
   const v = parse(z.object({
     addressId: id, paymentMethod: z.enum(["COD", "UPI"]), couponCode: text(30).optional(),
     prescriptionId: id.optional(), idempotencyKey: z.string().min(8).max(80),
+    delivery: z.enum(["PIN", "LOCAL"]).optional(), location: location.optional(),
   }), await c.json());
   return placeOrder(c.user.id, v);
 });

@@ -1,6 +1,7 @@
 "use client";
 import { useParams, useRouter } from "next/navigation";
 import { Customer } from "@/components/account";
+import { LocalBadge } from "@/components/local-delivery";
 import { api, Button, date, Form, label, money, State, Table, Title, useApp, useLoad } from "@/components/ui";
 
 const STEPS = ["PENDING", "CONFIRMED", "PROCESSING", "PACKED", "OUT_FOR_DELIVERY", "DELIVERED"];
@@ -22,6 +23,7 @@ function Order() {
         <div className="card">
           <p data-testid="order-status">Status: <b>{label(o.status)}</b> · Payment: {o.paymentMethod} ({label(o.paymentStatus)})</p>
           {STEPS.includes(o.status) && <ol className="mt-3 flex flex-wrap gap-2 text-xs">{STEPS.map((s, i) => <li key={s} className={`rounded-full px-3 py-1 ${i <= STEPS.indexOf(o.status) ? "bg-green-600 text-white" : "bg-slate-200"}`}>{label(s)}</li>)}</ol>}
+          <LocalBadge address={o.address} />
           {o.deliveryName && <p className="mt-2 text-sm">Delivery by {o.deliveryName}, {o.deliveryPhone}</p>}
           {o.cancelReason && <p className="mt-2 text-sm">Cancelled: {o.cancelReason}</p>}
           <ul className="mt-2 text-sm text-slate-500">{o.events.map((e: any) => <li key={e.id}>{date(e.createdAt)} — {label(e.status)} {e.note}</li>)}</ul>

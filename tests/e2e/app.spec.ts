@@ -156,7 +156,7 @@ for (const [device, viewport] of [["phone", { width: 360, height: 740 }], ["tabl
     const links = page.getByRole("navigation", { name: "Admin" }).getByRole("link");
     if (device !== "desktop") await page.getByRole("button", { name: "Menu" }).click();
     const paths = await links.evaluateAll((a) => a.map((x) => x.getAttribute("href")!));
-    expect(paths).toHaveLength(30);
+    expect(paths).toHaveLength(31);
     for (const path of paths) {
       await page.goto(path);
       await page.waitForLoadState("networkidle");
@@ -186,4 +186,47 @@ test("login screen signs up a new customer, goes to the homepage, and Back works
   await page.getByRole("button", { name: "Verify and login" }).click();
   await expect(page.getByRole("button", { name: "Logout" })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/");
+});
+
+test("admin turns on Local Fast Delivery and a customer chooses it at checkout", async ({ browser }) => {
+  const admin = await (await browser.newContext()).newPage();
+  const context = await browser.newContext({ geolocation: { latitude: 27.575, longitude: 81.6, accuracy: 20 }, permissions: ["geolocation"], viewport: { width: 360, height: 740 } });
+  const shop = await context.newPage();
+  for (const p of [shop, admin]) p.on("pageerror", (e) => errors.push(e.message));
+
+  await customerLogin(shop);
+  await shop.goto("/medicines?q=balm");
+  await shop.getByRole("button", { name: "Add to cart" }).first().click();
+  await toast(shop, "Added to cart");
+  await shop.goto("/checkout");
+  await shop.getByRole("radio", { name: /2 Lane/ }).first().check();
+  await expect(shop.getByRole("button", { name: "Place order" })).toBeEnabled();
+  await expect(shop.getByText("Delivery option")).toHaveCount(0); // off by default: checkout is unchanged
+
+  await adminLogin(admin);
+  await admin.goto("/admin/local-delivery");
+  await admin.getByLabel("Offer Local Fast Delivery").check();
+  await admin.getByLabel("Store latitude").fill("27.57");
+  await admin.getByLabel("Store longitude").fill("81.6");
+  await admin.getByLabel(/Opens at/).fill("00:00");
+  await admin.getByLabel(/Closes at/).fill("00:00");
+  await admin.getByRole("button", { name: "Save local delivery" }).click();
+  await toast(admin, "Saved");
+
+  await shop.reload();
+  await shop.getByRole("radio", { name: /2 Lane/ }).first().check();
+  await expect(shop.getByRole("radio", { name: "PIN Code Delivery" })).toBeChecked();
+  await expect(shop.getByRole("radio", { name: /Local Fast Delivery/ })).toBeDisabled();
+  await shop.getByRole("button", { name: "Use my current location" }).click();
+  await shop.getByRole("radio", { name: /Local Fast Delivery — about 10–15 minutes/ }).check();
+  await noOverflow(shop, "/checkout");
+  await shop.getByRole("button", { name: "Place order" }).click();
+  await expect(shop.getByText("estimated 10–15 minutes")).toBeVisible();
+
+  await admin.reload();
+  await admin.getByRole("button", { name: "View details" }).first().click();
+  await expect(admin.getByTestId("order-detail")).toContainText("Local Fast Delivery");
+  await admin.getByLabel("Offer Local Fast Delivery").uncheck();
+  await admin.getByRole("button", { name: "Save local delivery" }).click();
+  await toast(admin, "Saved");
 });

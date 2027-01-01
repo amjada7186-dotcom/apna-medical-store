@@ -306,6 +306,76 @@ describe("orders, stock, payments and invoices", () => {
   });
 });
 
+describe("local fast delivery", () => {
+  // Store at 27.5700, 81.6000. Open all day, so the tests do not depend on the clock.
+  const settings = {
+    enabled: true, lat: "27.57", lng: "81.6", radiusKm: "10", roadFactor: "1.3", bands: "2 = 10-15\n4 = 20-30\n7 = 30-45\n10 = 45-60", areas: "",
+    openTime: "00:00", closeTime: "00:00", sun: true, mon: true, tue: true, wed: true, thu: true, fri: true, sat: true, extraMinutes: 0, maxActiveOrders: 0,
+  };
+  const save = (patch: object = {}) => admin.call("PUT", "/admin/local-delivery", { ...settings, ...patch });
+  const near = { lat: 27.575, lng: 81.6 }, middle = { lat: 27.6, lng: 81.6 }, far = { lat: 27.8, lng: 81.6 };
+  const check = (location?: object) => alice.ok("POST", "/local-delivery/check", { addressId: aliceAddress, location });
+  const fill = () => alice.ok("PUT", "/cart", { productId: syrup.id, quantity: 1 });
+  afterAll(async () => { await save({ enabled: false }); await admin.ok("PUT", "/admin/settings", { deliveryPincodes: "" }); });
+
+  it("is off until the owner turns it on, and only the owner can", async () => {
+    expect(await check(near)).toMatchObject({ enabled: false, available: false });
+    await fill();
+    expect((await order(alice, aliceAddress, { delivery: "LOCAL", location: near })).status).toBe(409);
+    expect((await alice.call("PUT", "/admin/local-delivery", settings)).status).toBe(403);
+    expect((await save({ lat: "", lng: "" })).status).toBe(400); // no location and no areas
+    expect((await save({ bands: "near = fast" })).status).toBe(400);
+    expect((await save()).status).toBe(200);
+  });
+
+  it("estimates by distance and refuses places outside the area", async () => {
+    expect(await check(near)).toMatchObject({ available: true, minMinutes: 10, maxMinutes: 15 });
+    expect(await check(middle)).toMatchObject({ available: true, minMinutes: 30, maxMinutes: 45 });
+    expect(await check(far)).toMatchObject({ available: false });
+    expect(await check()).toMatchObject({ available: false, reason: expect.stringContaining("Share your location") });
+    expect((await order(alice, aliceAddress, { delivery: "LOCAL", location: far })).status).toBe(409);
+    await save({ extraMinutes: 10 });
+    expect(await check(near)).toMatchObject({ minMinutes: 20, maxMinutes: 25 });
+    await save({ openTime: "00:00", closeTime: "00:01", sun: false, mon: false, tue: false, wed: false, thu: false, fri: false, sat: false });
+    expect((await check(near)).reason).toContain("closed");
+  });
+
+  it("uses listed pincodes when the customer does not share a location", async () => {
+    await save({ areas: "271801 = 3" });
+    expect(await check()).toMatchObject({ available: true, source: "area", minMinutes: 20, maxMinutes: 30 });
+    await save({ areas: "110001 = 3" });
+    expect(await check(near)).toMatchObject({ available: false });
+  });
+
+  it("places local and PIN code orders independently, with the same charges", async () => {
+    await save();
+    await fill();
+    const local = await order(alice, aliceAddress, { delivery: "LOCAL", location: near });
+    expect(local.status).toBe(200);
+    expect(local.data.address.localDelivery).toEqual({ method: "LOCAL_FAST", distanceKm: 0.7, minMinutes: 10, maxMinutes: 15 });
+    await fill();
+    const pin = await order(alice, aliceAddress, { delivery: "PIN" });
+    expect(pin.status).toBe(200);
+    expect(pin.data.address.localDelivery).toBeUndefined();
+    expect([pin.data.total, pin.data.deliveryFee]).toEqual([local.data.total, local.data.deliveryFee]);
+    const listed = (await admin.ok("GET", "/admin/local-delivery/orders")).rows.map((r: any) => r.id);
+    expect(listed).toContain(local.data.id);
+    expect(listed).not.toContain(pin.data.id);
+    expect((await alice.call("GET", "/admin/local-delivery/orders")).status).toBe(403);
+  });
+
+  it("pauses when busy and never loosens the existing PIN code list", async () => {
+    await save({ maxActiveOrders: 1 }); // one local order is still open
+    expect((await check(near)).reason).toContain("busy");
+    await save();
+    await admin.ok("PUT", "/admin/settings", { deliveryPincodes: "110001" });
+    expect(await check(near)).toMatchObject({ available: false });
+    await fill();
+    expect((await order(alice, aliceAddress)).status).toBe(400); // PIN delivery behaves as before
+    await alice.ok("PUT", "/cart", { productId: syrup.id, quantity: 0 });
+  });
+});
+
 describe("remaining screens' endpoints", () => {
   it("wishlist, address edit/delete, profile", async () => {
     await alice.ok("PUT", "/wishlist", { productId: syrup.id, saved: true });

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { ADDRESS_FIELDS, Customer } from "@/components/account";
+import { DeliveryOption, useLocalDelivery } from "@/components/local-delivery";
 import { api, Button, Form, money, State, Title, useLoad } from "@/components/ui";
 
 function Checkout() {
@@ -15,6 +16,7 @@ function Checkout() {
   const addresses = useLoad("/addresses");
   const prescriptions = useLoad("/prescriptions");
   const store = useLoad("/store").data;
+  const local = useLocalDelivery(address);
   const key = useRef(crypto.randomUUID()); // the same key on retry can never create a second order
   return (
     <State load={cart.error ? { ...cart, error: undefined, data: cart.data } : cart}>{(c) => !c.items.length ? <p className="card">Your cart is empty.</p> : (
@@ -26,6 +28,7 @@ function Checkout() {
             <Form fields={ADDRESS_FIELDS} reset submit="Save address" onSubmit={async (v) => { const a = await api("/addresses", "POST", v); await addresses.reload(); setAddress(a.id); }} />
           </details>
         </section>
+        <DeliveryOption local={local} />
         {c.items.some((i: any) => i.product.requiresRx) && (
           <section className="card">
             <h2 className="mb-2 font-semibold">Prescription (required)</h2>
@@ -49,8 +52,8 @@ function Checkout() {
           <p className="flex justify-between">Discount <span>−{money(c.discount)}</span></p>
           <p className="flex justify-between">Delivery <span>{money(c.deliveryFee)}</span></p>
           <p className="flex justify-between text-lg font-bold">Total <span>{money(c.total)}</span></p>
-          <Button className="btn w-full" disabled={!address || !!cart.error} onClick={async () => {
-            const o = await api("/orders", "POST", { addressId: address, paymentMethod: pay, couponCode: code || undefined, prescriptionId: rx, idempotencyKey: key.current });
+          <Button className="btn w-full" disabled={!address || !!cart.error || local.checking} onClick={async () => {
+            const o = await api("/orders", "POST", { addressId: address, paymentMethod: pay, couponCode: code || undefined, prescriptionId: rx, idempotencyKey: key.current, ...local.order });
             router.push(`/orders/${o.id}`);
           }}>Place order</Button>
           {!address && <p className="text-sm text-slate-500">Select a delivery address to continue.</p>}
