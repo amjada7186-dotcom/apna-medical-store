@@ -129,7 +129,7 @@ test("customer shops and admin fulfils the order", async ({ browser }) => {
   await expect(shop.getByText("Your cart is empty")).toBeVisible();
 
   await shop.goto("/prescriptions");
-  await shop.locator('input[type="file"]').setInputFiles({ name: "rx.png", mimeType: "image/png", buffer: PNG });
+  await shop.locator('input[name="file"]').setInputFiles({ name: "rx.png", mimeType: "image/png", buffer: PNG });
   await shop.getByRole("button", { name: "Upload", exact: true }).click();
   await expect(shop.getByRole("cell", { name: "Pending" })).toBeVisible();
   await admin.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Prescriptions" }).click();
@@ -185,7 +185,7 @@ test("login screen signs up a new customer, goes to the homepage, and Back works
   await page.getByLabel(/OTP sent to/).fill((await page.getByTestId("dev-otp").textContent())!);
   await page.getByRole("button", { name: "Verify and login" }).click();
   await expect(page.getByRole("button", { name: "Logout" })).toBeVisible();
-  expect(new URL(page.url()).pathname).toBe("/");
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/");
 });
 
 test("admin turns on Local Fast Delivery and a customer chooses it at checkout", async ({ browser }) => {
@@ -416,4 +416,31 @@ test("prescription upload, pharmacist approval, customer confirmation and invoic
   await shop.goto("/orders");
   await expect(shop.getByRole("region", { name: "Prescription History" }).getByRole("cell", { name: code })).toBeVisible();
   await noOverflow(shop, "/orders");
+});
+
+test("a new customer's upload appears in Prescription Requests and the pharmacist can approve it", async ({ browser }) => {
+  const shop = await (await browser.newContext({ viewport: { width: 360, height: 780 } })).newPage();
+  const pharma = await (await browser.newContext()).newPage();
+  for (const p of [shop, pharma]) p.on("pageerror", (e) => errors.push(e.message));
+  await customerLogin(shop, "9444444444");
+  await shop.goto("/prescriptions");
+  await shop.getByLabel(/Photo or PDF/).setInputFiles({ name: "dummy-rx.png", mimeType: "image/png", buffer: PNG });
+  await shop.getByRole("button", { name: "Upload", exact: true }).click();
+  await toast(shop, "Prescription uploaded");
+  const uploads = await (await shop.request.get("/api/prescriptions")).json();
+  const name = `Upload #${uploads[0].id}`;
+
+  await pharma.goto("/admin/login");
+  await pharma.getByLabel("Email").fill("bp@test.local");
+  await pharma.getByLabel("Password").fill("staff-password-1");
+  await pharma.getByRole("button", { name: "Login" }).click();
+  await pharma.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Prescription Requests" }).click();
+  const row = pharma.getByRole("row", { name: new RegExp(name) });
+  await expect(row).toBeVisible();
+  await pharma.screenshot({ path: "test-results/upload-in-queue.png", fullPage: true });
+  await row.getByRole("button", { name: "Open" }).click();
+  await expect(pharma.getByRole("region", { name }).getByRole("img", { name: "Prescription page" })).toBeVisible();
+  await pharma.getByRole("button", { name: "Approve", exact: true }).click();
+  await toast(pharma, "Prescription approved");
+  await expect(row).toHaveCount(0);
 });

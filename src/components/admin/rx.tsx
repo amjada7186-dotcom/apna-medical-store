@@ -126,22 +126,44 @@ function Detail({ id, close }: { id: number; close: () => void }) {
   );
 }
 
+/** A prescription sent with the upload form: review it here. It carries no address, so it cannot be quoted. */
+function Upload({ u, canReview, done, close }: { u: any; canReview: boolean; done: () => void; close: () => void }) {
+  const decide = async (status: "APPROVED" | "REJECTED", note: string) => { await api(`/admin/prescriptions/${u.id}`, "POST", { status, note }); done(); };
+  return (
+    <section className="card mb-4 space-y-2 text-sm" aria-label={`Upload #${u.id}`}>
+      <p className="flex justify-between gap-2"><b>Upload #{u.id} · New, from the upload form</b><button type="button" className="btn-alt" onClick={close}>Close</button></p>
+      <p>Customer: {u.name} {u.phone}</p>
+      <p><a className="text-blue-700" target="_blank" href={`/api/files/${u.fileId}`}>Open file ({u.mime === "application/pdf" ? "PDF" : "photo"})</a></p>
+      {u.mime.startsWith("image/") && <img src={`/api/files/${u.fileId}`} alt="Prescription page" className="max-h-96 rounded border" />}
+      <p className="text-slate-600">No delivery address or patient name came with this upload. For a price quotation the customer must use “अपना पर्चा अपलोड करें”.</p>
+      {canReview ? (
+        <div className="flex flex-wrap gap-2">
+          <Button done="Prescription approved" onClick={() => decide("APPROVED", "")}>Approve</Button>
+          <Button className="btn-red" done="Prescription rejected" onClick={async () => { const reason = window.prompt("Reason for rejection"); if (!reason) throw new Error("Give a reason to reject"); await decide("REJECTED", reason); }}>Reject</Button>
+        </div>
+      ) : <p>Only a verified registered pharmacist can approve or reject here.</p>}
+    </section>
+  );
+}
+
 export function PrescriptionRequests() {
   const { user } = useApp();
   const [status, setStatus] = useState("");
   const [n, setN] = useState(1);
   const [selected, setSelected] = useState<number>();
+  const [upload, setUpload] = useState<any>();
   const load = useLoad(`/admin/rx?status=${status}&page=${n}`);
   return (
     <>
       <Title actions={<button className="btn-alt" onClick={load.reload}>Refresh</button>}>Prescription Requests</Title>
       {user?.permissions.includes("owner") && <Pharmacists />}
       {selected && <Detail key={selected} id={selected} close={() => { setSelected(undefined); load.reload(); }} />}
+      {upload && <Upload key={upload.id} u={upload} canReview={!!load.data?.canReview} close={() => setUpload(undefined)} done={() => { setUpload(undefined); load.reload(); }} />}
       <div className="mb-3"><Filter label="Status" value={status} onChange={(v) => { setStatus(v); setN(1); }} options={[["", "All"], ["SUBMITTED", "New"], ["UNDER_REVIEW", "Under review"], ["CLARIFICATION", "Waiting for clarification"], ["CHANGES_REQUESTED", "Changes requested"], ["QUOTED", "Waiting for customer"], ["ORDERED", "Ordered"], ["REJECTED", "Rejected"]]} /></div>
       <State load={load}>{(d) => (
         <>
           <Table head={["Request", "Date", "Patient", "Mobile", "Status", ""]} empty="No prescription requests."
-            rows={d.rows.map((r: any) => [r.code, date(r.createdAt), r.patientName, r.mobile, <>{rxStage(r.status, r.orderStatus)}{r.waitingReply && <span className="ml-1 font-semibold text-red-600">· new message</span>}</>, <button className="btn-alt" onClick={() => { setSelected(r.id); window.scrollTo(0, 0); }}>Open</button>])} />
+            rows={[...(n === 1 ? d.uploads : []).map((u: any) => [`Upload #${u.id}`, date(u.createdAt), u.name, u.phone, "New, from upload form", <button className="btn-alt" onClick={() => { setSelected(undefined); setUpload(u); window.scrollTo(0, 0); }}>Open</button>]), ...d.rows.map((r: any) => [r.code, date(r.createdAt), r.patientName, r.mobile, <>{rxStage(r.status, r.orderStatus)}{r.waitingReply && <span className="ml-1 font-semibold text-red-600">· new message</span>}</>, <button className="btn-alt" onClick={() => { setSelected(r.id); window.scrollTo(0, 0); }}>Open</button>])]} />
           <Pager page={n} total={d.total} size={d.pageSize} onPage={setN} />
         </>
       )}</State>

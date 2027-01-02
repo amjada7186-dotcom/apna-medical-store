@@ -112,7 +112,13 @@ async function pharmacist(c: Ctx) {
 route("GET", "/admin/rx", "prescriptions", async (c) => {
   const status = c.query.get("status");
   const data = await list(status ? { status } : {}, c);
-  return { ...data, canReview: !!(await pharmacist(c).catch(() => null)) };
+  // Prescriptions sent with the upload form wait for review too. They are read from their own table, so nothing is copied.
+  const pending = !status || status === "SUBMITTED"
+    ? await db.prescription.findMany({ where: { status: "PENDING" }, include: { user: { select: { name: true, phone: true } } }, orderBy: { id: "desc" }, take: 100 })
+    : [];
+  const files = await db.file.findMany({ where: { id: { in: pending.map((p) => p.fileId) } }, select: { id: true, mime: true } });
+  const uploads = pending.map((p) => ({ id: p.id, createdAt: p.createdAt, fileId: p.fileId, mime: files.find((f) => f.id === p.fileId)?.mime ?? "", name: p.user.name, phone: p.user.phone }));
+  return { ...data, uploads, canReview: !!(await pharmacist(c).catch(() => null)) };
 });
 route("GET", "/admin/rx/products", "prescriptions", (c) => rxProducts((c.query.get("q") ?? "").slice(0, 80)));
 route("GET", "/admin/rx/pharmacists", "owner", async () => {

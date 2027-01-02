@@ -599,4 +599,28 @@ describe("prescription requests, pharmacist approval and quotations", () => {
     expect((await cara.ok("GET", `/rx/${id}`)).status).toBe("QUOTED");
     expect(await stock(med.id)).toBe(left - 1);
   });
+
+  it("shows an upload-form prescription in the request queue at once, without copying it", async () => {
+    const nia = await customer("9000000023");
+    const queue = () => pharma.ok("GET", "/admin/rx");
+    const requests = (await queue()).total;
+    const f = new FormData();
+    f.append("file", new Blob([new Uint8Array(PNG)]), "rx.png");
+    const p = await nia.ok("POST", "/prescriptions", f);
+    const q = await queue();
+    expect(q.uploads.find((u: any) => u.id === p.id)).toMatchObject({ fileId: p.fileId, mime: "image/png", phone: "9000000023" });
+    expect(q.total).toBe(requests); // no second record was made
+    expect((await pharma.ok("GET", "/admin/rx?status=SUBMITTED")).uploads.map((u: any) => u.id)).toContain(p.id);
+    expect((await pharma.ok("GET", "/admin/rx?status=QUOTED")).uploads).toEqual([]);
+    expect((await nia.call("GET", "/admin/rx")).status).toBe(403);
+    await pharma.ok("POST", `/admin/prescriptions/${p.id}`, { status: "APPROVED", note: "" });
+    expect((await queue()).uploads.map((u: any) => u.id)).not.toContain(p.id);
+    expect((await nia.ok("GET", "/prescriptions"))[0]).toMatchObject({ id: p.id, status: "APPROVED" });
+
+    const address = await addAddress(nia);
+    const sent = await submit(nia, address);
+    const after = await queue();
+    expect(after.total).toBe(requests + 1);
+    expect(after.rows.filter((r: any) => r.id === sent.id)).toHaveLength(1);
+  });
 });
