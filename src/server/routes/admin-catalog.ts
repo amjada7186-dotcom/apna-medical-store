@@ -5,6 +5,7 @@ import { fail, HttpError, id, page, paise, parse, required, text } from "../http
 import { route } from "../router";
 import { saveFile, uploaded } from "../services/files";
 import { defaultBranch, receiveStock, today } from "../services/inventory";
+import { syncSizes } from "../services/sizes";
 import { readSheet, sheetResponse } from "../services/sheets";
 import { withStock } from "./shop";
 import { log } from "./log";
@@ -20,6 +21,7 @@ const product = z.object({
   gstRate: z.coerce.number().int().min(0).max(40).default(12), hsn: text(20).default(""),
   requiresRx: bool.default(false), onlineSale: bool.default(true), active: bool.default(true),
   lowStockAt: z.coerce.number().int().min(0).default(10),
+  offer: text(200).optional(), strength: text(100).optional(), // left as they are when not sent
 }).refine((p) => p.price <= p.mrp, { message: "Selling price cannot be more than MRP", path: ["price"] });
 
 route("GET", "/admin/products", "catalog", async (c) => {
@@ -35,20 +37,34 @@ route("POST", "/admin/products", "catalog", async (c) => {
   return p;
 });
 route("PUT", "/admin/products/:id", "catalog", async (c) => {
-  const p = await db.product.update({ where: { id: parse(id, c.params.id) }, data: parse(product, await c.json()) });
+  const pid = parse(id, c.params.id);
+  const data = parse(product, await c.json());
+  const p = await db.$transaction(async (tx) => {
+    const saved = await tx.product.update({ where: { id: pid }, data });
+    const main = saved.parentId ?? pid;
+    const others = await tx.product.findMany({ where: { OR: [{ id: main }, { parentId: main }], id: { not: pid } }, select: { packSize: true } });
+    if (others.length && !saved.packSize) fail(409, "Fill in Pack size: this product has more than one size");
+    if (others.some((o) => o.packSize.toLowerCase() === saved.packSize.toLowerCase())) fail(409, "Another pack size of this product already uses this size");
+    await syncSizes(tx, saved.parentId ?? pid);
+    return tx.product.findUniqueOrThrow({ where: { id: pid } });
+  });
   await log(c, "PRODUCT_UPDATE", p.sku);
   return p;
 });
 // Products with history are hidden instead of erased, so old orders and stock records stay intact.
 route("DELETE", "/admin/products/:id", "catalog", async (c) => {
   const pid = parse(id, c.params.id);
-  const used = (await db.batch.count({ where: { productId: pid } })) + (await db.orderItem.count({ where: { productId: pid } }));
+  // Removing a main product removes its pack sizes too.
+  const ids = [pid, ...(await db.product.findMany({ where: { parentId: pid }, select: { id: true } })).map((p) => p.id)];
+  const where = { productId: { in: ids } };
+  const used = (await db.batch.count({ where })) + (await db.orderItem.count({ where }));
   await db.$transaction(async (tx) => {
-    await tx.cartItem.deleteMany({ where: { productId: pid } });
-    await tx.wishlistItem.deleteMany({ where: { productId: pid } });
-    if (used) await tx.product.update({ where: { id: pid }, data: { active: false } });
+    await tx.cartItem.deleteMany({ where });
+    await tx.wishlistItem.deleteMany({ where });
+    if (used) await tx.product.updateMany({ where: { id: { in: ids } }, data: { active: false } });
     else {
-      const images = await tx.productImage.findMany({ where: { productId: pid } });
+      const images = await tx.productImage.findMany({ where });
+      await tx.product.deleteMany({ where: { id: { in: ids.slice(1) } } });
       await tx.product.delete({ where: { id: pid } });
       await tx.file.deleteMany({ where: { id: { in: images.map((i) => i.fileId) } } });
     }
@@ -166,6 +182,7 @@ route("POST", "/admin/import/products", "catalog", async (c) => {
           }
           const saved = old ? await tx.product.update({ where: { id: old.id }, data }) : await tx.product.create({ data });
           old ? updated++ : created++;
+          await syncSizes(tx, saved.parentId ?? saved.id);
           if (batch) await receiveStock(tx, { productId: saved.id, branchId: branch.id, batchNo: batch.batchNo, expiry: new Date(batch.expiry), quantity: batch.quantity, costPrice: r.costPrice ? rupees(r.costPrice, "costPrice") : 0 }, "IMPORT", f.name, c.user.id);
         } catch (e) {
           if (e instanceof HttpError) errors.push(`Row ${i + 2}: ${e.message}`);

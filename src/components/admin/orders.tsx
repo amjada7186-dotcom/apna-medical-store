@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { LocalBadge } from "../local-delivery";
+import { whatsAppLink } from "../product-extras";
 import { api, Button, date, Form, label, money, State, useApp, useLoad } from "../ui";
 import { Filter, List } from "./list";
 
@@ -21,6 +22,8 @@ export function Detail({ id, onClose, onChange }: { id: number; onClose: () => v
             <div className="flex gap-2">
               {o.invoice && <a className="btn-alt" href={`/api/admin/orders/${o.id}/invoice`}>Invoice PDF</a>}
               <button className="btn-alt" onClick={() => window.print()}>Print</button>
+              {(o.user.phone || a.phone) && <a className="btn-alt" target="_blank" rel="noopener noreferrer" title="Opens WhatsApp with the message filled in. Send only to customers who agree to WhatsApp messages."
+                href={whatsAppLink(o.user.phone || a.phone, `Hello ${o.user.name || a.name}, your Apna Medical Store order #${o.id} dated ${date(o.createdAt)}, amount ${money(o.total)}, is now: ${label(o.status)}.`)}>WhatsApp customer</a>}
               <button className="btn-alt" onClick={onClose}>Close</button>
             </div>
           </div>

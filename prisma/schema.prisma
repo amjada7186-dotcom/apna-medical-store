@@ -115,6 +115,15 @@ model Product {
   createdAt    DateTime       @default(now())
   images       ProductImage[]
   batches      Batch[]
+  // A pack size is a child row of the product the customer sees.
+  parentId     Int?
+  parent       Product?       @relation("PackSizes", fields: [parentId], references: [id], onDelete: Restrict)
+  sizes        Product[]      @relation("PackSizes")
+  offer        String         @default("")
+  strength     String         @default("")
+  relatedIds   Int[]          @default([])
+
+  @@index([parentId])
 }
 
 model ProductImage {

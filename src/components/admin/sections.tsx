@@ -270,7 +270,19 @@ const STORE_FIELDS: Field[] = [
 export function Settings({ payment }: { payment?: boolean }) {
   const load = useLoad("/store");
   const fields: Field[] = payment ? [{ name: "codEnabled", label: "Cash on delivery", type: "checkbox" }, { name: "upiEnabled", label: "UPI QR payments", type: "checkbox" }, { name: "upiId", label: "UPI ID" }, { name: "upiName", label: "Payee name" }] : STORE_FIELDS;
-  return <><Title>{payment ? "Payment Settings" : "Store Settings"}</Title><State load={load}>{(s) => <div className="card"><Form fields={fields} initial={s} submit="Save settings" onSubmit={(v) => api(payment ? "/admin/payment-settings" : "/admin/settings", "PUT", v)} /></div>}</State></>;
+  return <><Title>{payment ? "Payment Settings" : "Store Settings"}</Title><State load={load}>{(s) => <div className="card"><Form fields={fields} initial={s} submit="Save settings" onSubmit={(v) => api(payment ? "/admin/payment-settings" : "/admin/settings", "PUT", v)} /></div>}</State>{!payment && <WhatsAppSettings />}</>;
+}
+
+function WhatsAppSettings() {
+  const load = useLoad("/whatsapp");
+  return (
+    <div className="card mt-4" data-testid="whatsapp-settings">
+      <h2 className="mb-1 font-semibold">WhatsApp support and order messages</h2>
+      <p className="mb-2 text-sm text-slate-500">Messages are not sent automatically. The chat button, and the WhatsApp buttons on an order, open WhatsApp with the text filled in and a person presses Send. Automatic sending needs a WhatsApp Business API provider, which is not connected.</p>
+      <State load={load}>{(w) => <Form initial={w} submit="Save WhatsApp settings" onSubmit={async (v) => { await api("/admin/whatsapp", "PUT", v); await load.reload(); }}
+        fields={[{ name: "enabled", label: "Show the WhatsApp button", type: "checkbox" }, { name: "number", label: "WhatsApp support number (10 digits)", type: "tel", required: true }, { name: "message", label: "Default chat message", type: "textarea", required: true }]} />}</State>
+    </div>
+  );
 }
 
 export function Notifications() {

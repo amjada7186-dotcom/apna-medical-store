@@ -18,27 +18,41 @@ export async function withStock<T extends { id: number; images: { id: number; fi
 const include = { category: true, images: { orderBy: { position: "asc" as const } } };
 
 route("GET", "/store", "public", () => getSettings());
-route("GET", "/categories", "public", () => db.category.findMany({ orderBy: { name: "asc" }, include: { _count: { select: { products: { where: { active: true } } } } } }));
+route("GET", "/categories", "public", () => db.category.findMany({ orderBy: { name: "asc" }, include: { _count: { select: { products: { where: { active: true, parentId: null } } } } } }));
 
 route("GET", "/products", "public", async (c) => {
   const q = c.query.get("q")?.trim().slice(0, 100);
-  const where: Prisma.ProductWhereInput = { active: true };
+  const where: Prisma.ProductWhereInput = { active: true, parentId: null }; // pack sizes are chosen on the product page
   if (q) where.OR = ["name", "brand", "composition", "barcode"].map((f) => ({ [f]: { contains: q, mode: "insensitive" } }));
   if (c.query.get("category")) where.categoryId = parse(id, c.query.get("category"));
   if (c.query.get("rx") === "yes") where.requiresRx = true;
   if (c.query.get("rx") === "no") where.requiresRx = false;
-  if (c.query.get("inStock") === "yes") where.batches = { some: { quantity: { gt: 0 }, expiry: { gt: today() }, branchId: (await defaultBranch()).id } };
+  if (c.query.get("inStock") === "yes") {
+    const batches = { some: { quantity: { gt: 0 }, expiry: { gt: today() }, branchId: (await defaultBranch()).id } };
+    where.AND = [{ OR: [{ batches }, { sizes: { some: { active: true, batches } } }] }];
+  }
   const sorts: Record<string, Prisma.ProductOrderByWithRelationInput> = { name: { name: "asc" }, priceAsc: { price: "asc" }, priceDesc: { price: "desc" }, new: { id: "desc" } };
   const [rows, total] = await Promise.all([
     db.product.findMany({ where, include, orderBy: [sorts[c.query.get("sort") ?? ""] ?? sorts.name, { id: "asc" }], ...page(c.query, 24) }),
     db.product.count({ where }),
   ]);
-  return { rows: await withStock(rows), total, pageSize: 24 };
+  const sizes = await withStock(await db.product.findMany({ where: { active: true, parentId: { in: rows.map((p) => p.id) } }, include }));
+  const listed = (await withStock(rows)).map((p) => {
+    const own = sizes.filter((s) => s.parentId === p.id);
+    return { ...p, sizeCount: own.length ? own.length + 1 : 0, otherSizeInStock: own.some((s) => s.stock > 0) };
+  });
+  return { rows: listed, total, pageSize: 24 };
 });
 
 route("GET", "/products/:id", "public", async (c) => {
   const p = await db.product.findFirst({ where: { id: parse(id, c.params.id), active: true }, include });
-  return p ? (await withStock([p]))[0] : fail(404, "Product not found");
+  if (!p) return fail(404, "Product not found");
+  const main = p.parentId ? await db.product.findFirst({ where: { id: p.parentId, active: true }, include }) : p;
+  if (!main) return fail(404, "Product not found");
+  const others = await db.product.findMany({ where: { parentId: main.id, active: true }, include, orderBy: { id: "asc" } });
+  // A size without its own photos shows the main product's photos.
+  const family = await withStock([main, ...others].map((x) => (x.images.length ? x : { ...x, images: main.images })));
+  return { ...family.find((x) => x.id === p.id)!, mainId: main.id, sizes: others.length ? family : [] };
 });
 
 route("GET", "/files/:id", "public", async (c) => {
@@ -62,7 +76,12 @@ const oneProduct = z.object({ productId: id, quantity: z.number().int().min(1).m
 const cartView = async (userId: number, coupon?: string | null, buyNow?: z.infer<typeof oneProduct>) => {
   const q = await quote(userId, coupon, undefined, buyNow);
   const stock = await stockFor(q.items.map((i) => i.productId));
-  return { ...q, items: q.items.map((i) => ({ ...i, stock: stock.get(i.productId) ?? 0 })) };
+  const parents = await db.productImage.findMany({ where: { productId: { in: q.items.flatMap((i) => i.product.parentId ?? []) } }, orderBy: { position: "asc" } });
+  const items = q.items.map((i) => {
+    const own = i.product.images, main = parents.find((x) => x.productId === i.product.parentId);
+    return { ...i, product: { ...i.product, images: own.length || !main ? own : [main] }, stock: stock.get(i.productId) ?? 0 };
+  });
+  return { ...q, items };
 };
 route("GET", "/cart", "user", (c) => cartView(c.user.id, c.query.get("coupon")));
 route("GET", "/buy-now", "user", (c) => cartView(c.user.id, c.query.get("coupon"),

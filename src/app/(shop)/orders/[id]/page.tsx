@@ -2,6 +2,7 @@
 import { useParams, useRouter } from "next/navigation";
 import { Customer } from "@/components/account";
 import { LocalBadge } from "@/components/local-delivery";
+import { whatsAppLink } from "@/components/product-extras";
 import { api, Button, date, Form, label, money, State, Table, Title, useApp, useLoad } from "@/components/ui";
 
 const STEPS = ["PENDING", "CONFIRMED", "PROCESSING", "PACKED", "OUT_FOR_DELIVERY", "DELIVERED"];
@@ -9,6 +10,7 @@ const STEPS = ["PENDING", "CONFIRMED", "PROCESSING", "PACKED", "OUT_FOR_DELIVERY
 function Order() {
   const { id } = useParams();
   const load = useLoad(`/orders/${id}`);
+  const whatsApp = useLoad("/whatsapp").data;
   const router = useRouter();
   const { toast } = useApp();
   return (
@@ -18,6 +20,8 @@ function Order() {
           <button className="btn-alt" onClick={load.reload}>Refresh</button>
           {o.invoice && <a className="btn-alt" href={`/api/orders/${o.id}/invoice`}>Download invoice</a>}
           <button className="btn-alt" onClick={() => window.print()}>Print</button>
+          {whatsApp?.enabled && <a className="btn-alt" target="_blank" rel="noopener noreferrer"
+            href={whatsAppLink(whatsApp.number, `Hello Apna Medical Store, my order #${o.id} dated ${date(o.createdAt)}. Amount ${money(o.total)}. Status: ${label(o.status)}.`)}>Share on WhatsApp</a>}
           <Button onClick={async () => { const r = await api(`/orders/${o.id}/reorder`, "POST"); if (r.skipped.length) toast(`Not available: ${r.skipped.join(", ")}`, true); router.push("/cart"); }}>Reorder</Button>
         </>}>Order #{o.id}</Title>
         <div className="card">

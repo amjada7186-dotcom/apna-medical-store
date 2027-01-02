@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { BackButton, useBadges } from "@/components/nav";
+import { WhatsAppButton } from "@/components/product-extras";
 import { api, useApp, useLoad } from "@/components/ui";
 
 const MAIN = [["/", "Home"], ["/categories", "Categories"], ["/medicines", "All Medicines"], ["/cart", "Cart"], ["/wishlist", "Wishlist"], ["/prescriptions", "Upload Prescription"], ["/orders", "My Orders"], ["/profile", "My Profile"], ["/addresses", "My Addresses"], ["/notifications", "Notifications"]];
@@ -48,10 +49,11 @@ export default function ShopLayout({ children }: { children: React.ReactNode }) 
         {path !== "/" && path !== "/login" && <BackButton home="/" />} {/* the login screen has its own */}
         {children}
       </main>
-      <footer className="border-t bg-white px-4 py-5 text-sm">
+      <footer className="border-t bg-white px-4 pb-20 pt-5 text-sm">
         <div className="mx-auto flex max-w-6xl flex-wrap gap-4">{FOOT.map(([href, text]) => <Link key={href} href={href} className="text-blue-700">{text}</Link>)}</div>
         {store?.drugLicence && <p className="mx-auto mt-2 max-w-6xl text-slate-500">Drug Licence: {store.drugLicence} · Pharmacist: {store.pharmacistName} {store.pharmacistRegNo}</p>}
       </footer>
+      <WhatsAppButton />
     </div>
   );
 }

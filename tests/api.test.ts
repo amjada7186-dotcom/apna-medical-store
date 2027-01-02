@@ -624,3 +624,93 @@ describe("prescription requests, pharmacist approval and quotations", () => {
     expect(after.rows.filter((r: any) => r.id === sent.id)).toHaveLength(1);
   });
 });
+
+describe("pack sizes, related products, PIN check and WhatsApp", () => {
+  let main: any, small: any, care: any;
+  const future = { batchNo: "S1", expiry: "2031-06-30" };
+
+  it("adds sizes with their own price and stock, and keeps them off the product list", async () => {
+    care = await admin.ok("POST", "/admin/categories", { name: "Syrups Test" });
+    main = await makeProduct("VAR-1", { name: "Vita Syrup", packSize: "100 ml", mrp: 5500, price: 5000, categoryId: care.id }, 20);
+    small = await admin.ok("POST", `/admin/products/${main.id}/sizes`, { size: "200 ml", mrp: 10000, price: 9000, quantity: 10, ...future });
+    expect(small.name).toBe("Vita Syrup (200 ml)");
+    expect((await admin.call("POST", `/admin/products/${main.id}/sizes`, { size: "200 ML", mrp: 100, price: 100 })).status).toBe(409);
+    expect((await admin.call("POST", `/admin/products/${main.id}/sizes`, { size: "100 ml", mrp: 100, price: 100 })).status).toBe(409);
+    expect((await admin.call("POST", `/admin/products/${main.id}/sizes`, { size: "250 ml", mrp: 100, price: 200 })).status).toBe(400);
+    expect((await admin.call("POST", `/admin/products/${main.id}/sizes`, { size: "250 ml", mrp: 200, price: 100, quantity: 2 })).status).toBe(400);
+    expect((await alice.call("POST", `/admin/products/${main.id}/sizes`, { size: "250 ml", mrp: 200, price: 100 })).status).toBe(403);
+    const list = await client().ok("GET", "/products?q=Vita");
+    expect(list.rows.map((p: any) => p.id)).toEqual([main.id]);
+    expect(list.rows[0].sizeCount).toBe(2);
+    const detail = await client().ok("GET", `/products/${small.id}`);
+    expect(detail.mainId).toBe(main.id);
+    expect(detail.sizes.map((s: any) => [s.packSize, s.price, s.mrp, s.stock])).toEqual([["100 ml", 5000, 5500, 20], ["200 ml", 9000, 10000, 10]]);
+  });
+
+  it("keeps the chosen size in the cart, the order and the stock count", async () => {
+    const carol = await customer("9000000071"), home = await addAddress(carol); // earlier tests sign bob out
+    await carol.ok("PUT", "/cart", { productId: main.id, quantity: 1 });
+    const cart = await carol.ok("PUT", "/cart", { productId: small.id, quantity: 2 });
+    expect(cart.items.filter((i: any) => [main.id, small.id].includes(i.productId)).map((i: any) => [i.product.name, i.product.price, i.quantity]))
+      .toEqual([["Vita Syrup", 5000, 1], ["Vita Syrup (200 ml)", 9000, 2]]);
+    const placed = await order(carol, home);
+    expect(placed.status).toBe(200);
+    const saved = await carol.ok("GET", `/orders/${placed.data.id}`);
+    expect(saved.items.map((i: any) => i.name)).toContain("Vita Syrup (200 ml)");
+    expect([await stock(main.id), await stock(small.id)]).toEqual([19, 8]);
+  });
+
+  it("applies the main product's prescription rule to every size, and edits or removes sizes", async () => {
+    const base = { sku: "VAR-1", name: "Vita Syrup", packSize: "100 ml", mrp: 5500, price: 5000, categoryId: care.id };
+    await admin.ok("PUT", `/admin/products/${main.id}`, { ...base, requiresRx: true, offer: "Monsoon offer", strength: "5 mg/ml" });
+    let size = await admin.ok("GET", `/admin/products/${small.id}`);
+    expect([size.requiresRx, size.offer, size.strength, size.price]).toEqual([true, "Monsoon offer", "5 mg/ml", 9000]);
+    // Editing the size itself cannot switch the rule off.
+    await admin.ok("PUT", `/admin/products/${small.id}`, { sku: size.sku, name: "Other", packSize: "200 ml", mrp: 10000, price: 8800, requiresRx: false });
+    size = await admin.ok("GET", `/admin/products/${small.id}`);
+    expect([size.requiresRx, size.name, size.price]).toEqual([true, "Vita Syrup (200 ml)", 8800]);
+    await admin.ok("PUT", `/admin/products/${main.id}`, base);
+    expect((await admin.ok("GET", `/admin/products/${main.id}`)).offer).toBe("Monsoon offer"); // not sent, so unchanged
+    await admin.ok("PUT", `/admin/sizes/${small.id}`, { size: "200 ml", mrp: 10000, price: 9500, quantity: 5, ...future });
+    expect(await stock(small.id)).toBe(13);
+    const spare = await admin.ok("POST", `/admin/products/${main.id}/sizes`, { size: "300 ml", mrp: 200, price: 100 });
+    expect((await admin.ok("DELETE", `/admin/products/${spare.id}`)).archived).toBe(false);
+    await admin.ok("DELETE", `/admin/products/${main.id}`); // sold before, so hidden with all its sizes
+    expect((await client().call("GET", `/products/${small.id}`)).status).toBe(404);
+    expect((await admin.ok("GET", `/admin/products/${small.id}`)).active).toBe(false);
+  });
+
+  it("suggests in-stock products from the same category and the owner's picks, never prescription ones by itself", async () => {
+    const a = await makeProduct("REL-A", { categoryId: care.id }, 5);
+    const b = await makeProduct("REL-B", { categoryId: care.id }, 5);
+    await makeProduct("REL-EMPTY", { categoryId: care.id });
+    await makeProduct("REL-RX", { categoryId: care.id, requiresRx: true }, 5);
+    const pick = await makeProduct("REL-PICK", {}, 5);
+    const names = async () => (await client().ok("GET", `/products/${a.id}/related`)).map((p: any) => p.id);
+    expect(await names()).toEqual([b.id]);
+    await admin.ok("PUT", `/admin/products/${a.id}/related`, { relatedIds: [pick.id, a.id] });
+    expect(await names()).toEqual([pick.id, b.id]);
+  });
+
+  it("answers the PIN check only from the saved delivery list", async () => {
+    const check = (pin: string) => client().ok("GET", `/delivery-check?pincode=${pin}`);
+    const before = await admin.ok("GET", "/store");
+    await admin.ok("PUT", "/admin/settings", { ...before, deliveryPincodes: "" });
+    expect((await check("271801")).status).toBe("UNKNOWN");
+    await admin.ok("PUT", "/admin/settings", { ...before, deliveryPincodes: "271801" });
+    expect((await check("271801")).status).toBe("AVAILABLE");
+    expect((await check("110001")).status).toBe("NOT_AVAILABLE");
+    expect((await client().call("GET", "/delivery-check?pincode=12")).status).toBe(400);
+    await admin.ok("PUT", "/admin/settings", before);
+  });
+
+  it("serves the WhatsApp button settings and lets only the owner change them", async () => {
+    expect(await client().ok("GET", "/whatsapp")).toEqual({ enabled: true, number: "9415706512", message: "Hello Apna Medical Store, I need help regarding my order/product." });
+    const next = { enabled: false, number: "9000000000", message: "Hi" };
+    expect((await alice.call("PUT", "/admin/whatsapp", next)).status).toBe(403);
+    expect((await admin.call("PUT", "/admin/whatsapp", { ...next, number: "123" })).status).toBe(400);
+    await admin.ok("PUT", "/admin/whatsapp", next);
+    expect(await client().ok("GET", "/whatsapp")).toEqual(next);
+    await admin.ok("PUT", "/admin/whatsapp", { enabled: true, number: "9415706512", message: "Hello Apna Medical Store, I need help regarding my order/product." });
+  });
+});

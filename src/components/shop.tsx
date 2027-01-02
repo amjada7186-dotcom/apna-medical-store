@@ -47,7 +47,9 @@ export function ProductCard({ p }: { p: any }) {
       <p className="text-xs text-slate-500">{p.brand} {p.packSize}</p>
       {p.requiresRx && <span className="w-fit rounded bg-amber-100 px-2 text-xs text-amber-800">Prescription required</span>}
       <p className="mt-auto"><b>{money(p.price)}</b>{off > 0 && <><s className="ml-2 text-sm text-slate-400">{money(p.mrp)}</s><span className="ml-2 text-sm text-green-700">{off}% off</span></>}</p>
-      <div className="flex flex-wrap items-center gap-2 *:flex-1 *:whitespace-nowrap"><AddToCart p={p} /><BuyNow p={p} /></div>
+      {p.offer && <p className="w-fit rounded bg-green-100 px-2 text-xs text-green-800">{p.offer}</p>}
+      {p.sizeCount > 0 && <Link href={`/product/${p.id}`} className="text-xs text-blue-700">{p.sizeCount} pack sizes — choose size</Link>}
+      <div className="flex flex-wrap items-center gap-2 *:flex-1 *:whitespace-nowrap">{!p.stock && p.otherSizeInStock ? <Link href={`/product/${p.id}`} className="btn-alt text-center">Choose size</Link> : <><AddToCart p={p} /><BuyNow p={p} /></>}</div>
     </div>
   );
 }
